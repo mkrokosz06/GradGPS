@@ -1134,7 +1134,13 @@ pools (the merge bug's original report was that `CYBER 100` never appeared), and
 gradgps.com is static (`website/`, GitHub Pages via `deploy-website.yml`). `python tools/site/majors.py`
 generates `website/majors/<slug>.html` + `/majors/` index + the `<!-- majors -->` block of `sitemap.xml`
 from the SAP template, the Entrance to Major spec and `bulletin_courses.json` titles, flagging gate
-courses inside the plan. Pilot is 5 majors (`MAJORS` list); widen once Search Console shows them indexed.
+courses inside the plan. **Every SAP template is published** (Dec 2026, after the 5-major pilot drew ~1.4K
+impressions in 2 months at ~position 10 but almost no clicks): 180 programs, 310 pages. A program with option
+templates gets an overview page (entrance + option links, no plan: its base template is often just the first
+option's grid) and one page per option (`<slug>-<option>`). Slugs are the bare name unless it collides, then
++ degree (`psychology-ba`), then + college (`data-sciences-bs-engineering`). The pilot URLs are unchanged.
+Titles lead with PSU's own phrase, "<Major> Suggested Academic Plan | Penn State <deg>", because that's what
+students search. Pages for templates that disappear are deleted on the next run.
 A GPA floor is published only when the bulletin names exactly one figure (`gpa_candidates` is unreliable
 otherwise). `build.py` now walks subdirectories. Search Console is verified (Domain property via GoDaddy).
 

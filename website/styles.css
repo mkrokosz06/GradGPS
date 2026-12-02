@@ -549,6 +549,10 @@ h2 {
 .major-list a { font-size: 18px; font-weight: 500; text-decoration: none; }
 .major-list a:hover { text-decoration: underline; }
 .m-meta { color: var(--missing); font-size: 14px; white-space: nowrap; }
+.major-list li.has-options { flex-wrap: wrap; }
+.major-list .opt-list { flex-basis: 100%; list-style: none; padding: 4px 0 0 20px !important; margin: 0; }
+.major-list .opt-list li { border-top: 0; padding: 4px 0; }
+.major-list .opt-list a { font-size: 16px; font-weight: 400; }
 @media (max-width: 760px) {
   .plan-grid { grid-template-columns: 1fr; }
 }

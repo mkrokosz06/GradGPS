@@ -22,6 +22,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
@@ -32,14 +33,11 @@ SITE = ROOT / "website"
 OUT = SITE / "majors"
 BACKEND = ROOT / "backend"
 
-# Template stems to publish. Pilot set — widen once these are indexed.
-MAJORS = [
-    "enterprise-technology-integration-bs-information-sciences-and-technology",
-    "accounting-bs-business",
-    "finance-bs-business",
-    "computer-science-bs-engineering",
-    "mechanical-engineering-bs-engineering",
-]
+# Every University Park SAP template is published (the 5-major pilot got indexed and
+# drew ~1.4K impressions in two months). A program with option templates gets one page
+# per option plus an overview page; its base template is not shown, because for many
+# programs it is just whichever option's grid was scraped first.
+TEMPLATES = BACKEND / "sap_templates"
 
 TERMS = {"FA": "Fall", "SP": "Spring", "SU": "Summer"}
 YEARS = {1: "First year", 2: "Second year", 3: "Third year", 4: "Fourth year", 5: "Fifth year"}
@@ -73,12 +71,27 @@ def fmt_cr(x: float) -> str:
 
 
 def slugify(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    name = re.sub(r"['’.]", "", name.lower())  # women's -> womens, B.A. -> ba
+    return re.sub(r"[^a-z0-9]+", "-", name).strip("-")
+
+
+_DEGREE_TAIL = re.compile(r",\s*(B\.[A-Za-z.]+)\s*(?:\((.*)\))?\s*$")
 
 
 def short_name(program: str) -> str:
-    """'Accounting, B.S. (Business)' -> 'Accounting'."""
-    return program.split(",")[0].strip()
+    """'Accounting, B.S. (Business)' -> 'Accounting'; keeps commas inside the name
+    ("Women's, Gender, and Sexuality Studies")."""
+    return _DEGREE_TAIL.sub("", program).strip()
+
+
+def college_of(program: str) -> str:
+    m = _DEGREE_TAIL.search(program)
+    return (m.group(2) or "") if m else ""
+
+
+def years_label(tpl: dict) -> str:
+    n = max(s["year"] for s in tpl["semesters"])
+    return f"{n}-year"
 
 
 GATE_TAG = ' <span class="gate-tag">Entrance</span>'
@@ -219,44 +232,62 @@ CTA = """  <section class="cta">
   </section>"""
 
 
-def major_page(tpl: dict, slug: str) -> str:
+def entrance_section(spec: dict | None, source: str) -> str:
+    return f"""  <section class="block major-block">
+    <div class="wrap">
+      <h2>Entrance to Major</h2>
+      <p class="section-lede">The courses you need before you can formally enter the major.</p>
+      <div class="prose major-prose">{entrance_html(spec, source)}</div>
+    </div>
+  </section>"""
+
+
+def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> str:
+    """One plan page. `parent` = (overview slug, option name) for an option's plan."""
     program = tpl["program_name"]
     name = short_name(program)
+    deg = tpl["degree"]
     spec = ENTRANCE.get(program)
     gate = gate_codes(spec)
     source = spec["source_url"] if spec else tpl["source"]
     url = f"https://gradgps.com/majors/{slug}"
     total = fmt_cr(tpl["total_credits"])
     n_sem = len(tpl["semesters"])
+    yrs = years_label(tpl)
 
-    title = f"Penn State {name} {tpl['degree']}: 4-Year Plan & Entrance Requirements"
+    if parent:
+        parent_slug, option = parent
+        subject = f"{name} {deg}, {option} Option"
+        title = f"{name} ({option} Option) Suggested Academic Plan | Penn State"
+        h1 = f"{esc(name)}, {esc(option)} Option: suggested academic plan"
+        crumbs = [(name, f"https://gradgps.com/majors/{parent_slug}"), (option, url)]
+        kicker = f'<a href="/majors/">Majors</a> &rsaquo; <a href="/majors/{parent_slug}">{esc(program)}</a> &rsaquo; {esc(option)} Option'
+    else:
+        subject = f"{name} {deg}"
+        title = f"{name} Suggested Academic Plan | Penn State {deg}"
+        h1 = f"{esc(name)} at Penn State: suggested academic plan"
+        crumbs = [(name, url)]
+        kicker = f'<a href="/majors/">Majors</a> &rsaquo; {esc(program)}'
+
     desc = (
-        f"The {total}-credit, semester-by-semester plan for Penn State's {name} {tpl['degree']} at University Park, "
-        f"with course titles and the Entrance to Major courses marked."
+        f"Penn State's suggested academic plan for {subject} at University Park: the {yrs}, "
+        f"{total}-credit route semester by semester, every course titled, plus the Entrance to Major requirements."
     )
-    head = meta(title, desc, url, [
-        ("Home", "https://gradgps.com/"), ("Majors", "https://gradgps.com/majors/"), (name, url),
-    ])
+    head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", "https://gradgps.com/majors/")] + crumbs)
     gate_note = (
         f'<p class="legend"><span class="gate-tag">Entrance</span> marks a course that counts toward the Entrance to Major requirements.</p>'
         if gate else ""
     )
     main = f"""  <div class="wrap page-head">
-    <p class="kicker"><a href="/majors/">Majors</a> &rsaquo; {esc(program)}</p>
-    <h1>{esc(name)} at Penn State: 4&#8209;year plan &amp; entrance requirements</h1>
+    <p class="kicker">{kicker}</p>
+    <h1>{h1}</h1>
     <p class="lede">
-      Penn State&rsquo;s suggested {n_sem}-semester route through the {esc(name)} {esc(tpl['degree'])} at University Park,
+      Penn State&rsquo;s suggested {n_sem}-semester ({yrs}) route through the {esc(subject)} at University Park,
       {total} credits in all, with every course titled and the Entrance to Major courses marked.
     </p>
   </div>
 
-  <section class="block major-block">
-    <div class="wrap">
-      <h2>Entrance to Major</h2>
-      <p class="section-lede">The courses you need before you can formally enter the major.</p>
-      <div class="prose major-prose">{entrance_html(spec, source)}</div>
-    </div>
-  </section>
+{entrance_section(spec, source)}
 
   <section class="block major-block">
     <div class="wrap">
@@ -277,26 +308,74 @@ def major_page(tpl: dict, slug: str) -> str:
     return page(head, "page-major", main)
 
 
-def index_page(entries: list[tuple[str, str, dict]]) -> str:
-    url = "https://gradgps.com/majors/"
-    title = "Penn State Majors: 4-Year Plans & Entrance Requirements"
-    desc = "Semester-by-semester plans and Entrance to Major requirements for Penn State University Park majors, with course titles and credits."
-    head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", url)])
-    items = "".join(
-        f'<li><a href="/majors/{slug}">{esc(tpl["program_name"])}</a> '
-        f'<span class="m-meta">{fmt_cr(tpl["total_credits"])} credits</span></li>'
-        for _, slug, tpl in sorted(entries)
+def options_page(base: dict, slug: str, options: list[tuple[str, str]]) -> str:
+    """Overview for a program whose plan depends on the option: entrance + option links."""
+    program = base["program_name"]
+    name = short_name(program)
+    deg = base["degree"]
+    spec = ENTRANCE.get(program)
+    source = spec["source_url"] if spec else base["source"]
+    url = f"https://gradgps.com/majors/{slug}"
+    title = f"{name} Suggested Academic Plans by Option | Penn State {deg}"
+    desc = (
+        f"Penn State's suggested academic plans for each {name} {deg} option at University Park, "
+        f"semester by semester with every course titled, plus the Entrance to Major requirements."
     )
+    head = meta(title, desc, url, [
+        ("Home", "https://gradgps.com/"), ("Majors", "https://gradgps.com/majors/"), (name, url),
+    ])
+    items = "".join(f'<li><a href="/majors/{s}">{esc(o)} Option</a></li>' for o, s in options)
+    main = f"""  <div class="wrap page-head">
+    <p class="kicker"><a href="/majors/">Majors</a> &rsaquo; {esc(program)}</p>
+    <h1>{esc(name)} at Penn State: suggested academic plans</h1>
+    <p class="lede">
+      The {esc(name)} {esc(deg)} at University Park has a different suggested plan for each option.
+      Pick yours for the semester-by-semester route.
+    </p>
+  </div>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>Plans by option</h2>
+      <div class="prose major-prose"><ul class="major-list">{items}</ul>
+      <p>Don&rsquo;t see your option? Penn State doesn&rsquo;t publish a separate plan for every one; check the
+      <a href="{esc(base['source'])}">bulletin page</a>.</p></div>
+    </div>
+  </section>
+
+{entrance_section(spec, source)}
+
+{CTA}"""
+    return page(head, "page-major", main)
+
+
+def index_page(programs: list[dict]) -> str:
+    url = "https://gradgps.com/majors/"
+    title = "Penn State Suggested Academic Plans: Every University Park Major"
+    desc = ("Semester-by-semester suggested academic plans and Entrance to Major requirements for "
+            f"{len(programs)} Penn State University Park majors, with course titles and credits.")
+    head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", url)])
+    items = []
+    for p in sorted(programs, key=lambda p: p["program"].lower()):
+        if p["options"]:
+            sub = "".join(f'<li><a href="/majors/{s}">{esc(o)} Option</a></li>' for o, s in p["options"])
+            n = len(p["options"])
+            items.append(f'<li class="has-options"><a href="/majors/{p["slug"]}">{esc(p["program"])}</a> '
+                         f'<span class="m-meta">{n} option plan{"" if n == 1 else "s"}</span>'
+                         f'<ul class="opt-list">{sub}</ul></li>')
+        else:
+            items.append(f'<li><a href="/majors/{p["slug"]}">{esc(p["program"])}</a> '
+                         f'<span class="m-meta">{fmt_cr(p["tpl"]["total_credits"])} credits</span></li>')
     main = f"""  <div class="wrap page-head">
     <h1>Penn State majors, planned out.</h1>
     <p class="lede">
-      The suggested semester-by-semester plan and the Entrance to Major courses for each
-      University Park major, on one page. More majors are on the way.
+      The suggested academic plan, semester by semester, and the Entrance to Major courses for
+      every University Park major with a published plan, each on one page.
     </p>
   </div>
 
   <div class="wrap prose">
-    <ul class="major-list">{items}</ul>
+    <ul class="major-list">{"".join(items)}</ul>
   </div>
 
 {CTA}"""
@@ -328,22 +407,64 @@ def write(path: Path, text: str) -> None:
     path.write_text(build.render(path), encoding="utf-8")
 
 
+def unique_slugs(programs: list[str]) -> dict[str, str]:
+    """Shortest unambiguous slug: name, then + degree, then + college.
+    'Accounting' stays 'accounting' (the pilot URLs are indexed); the two Psychology
+    degrees become 'psychology-ba' / 'psychology-bs'."""
+    def levels(p):
+        name, m = short_name(p), _DEGREE_TAIL.search(p)
+        deg = m.group(1) if m else ""
+        return [slugify(name), slugify(f"{name} {deg}"), slugify(f"{name} {deg} {college_of(p)}")]
+    out = {}
+    for p in programs:
+        for cand in levels(p):
+            if sum(1 for q in programs if cand in levels(q)) == 1:
+                out[p] = cand
+                break
+        else:
+            raise SystemExit(f"no unique slug for {p}")
+    return out
+
+
 def main() -> int:
-    entries = []
-    for stem in MAJORS:
-        tpl = load(BACKEND / "sap_templates" / f"{stem}.json")
-        entries.append((tpl["program_name"], slugify(short_name(tpl["program_name"])), tpl))
+    bases, options = {}, defaultdict(list)
+    for f in sorted(TEMPLATES.glob("*.json")):
+        tpl = load(f)
+        if tpl.get("subplan"):
+            options[tpl["program_name"]].append(tpl)
+        else:
+            bases[tpl["program_name"]] = tpl
 
-    slugs = [s for _, s, _ in entries]
-    if len(slugs) != len(set(slugs)):
-        raise SystemExit(f"slug collision: {slugs}")
+    slug_of = unique_slugs(sorted(bases))
+    programs, pages = [], {}
+    for program, base in bases.items():
+        slug = slug_of[program]
+        opts = sorted(options.get(program, []), key=lambda t: t["subplan"].lower())
+        opt_links = []
+        for t in opts:
+            oslug = f"{slug}-{slugify(t['subplan'])}"
+            opt_links.append((t["subplan"], oslug))
+            pages[oslug] = major_page(t, oslug, parent=(slug, t["subplan"]))
+        pages[slug] = options_page(base, slug, opt_links) if opts else major_page(base, slug)
+        programs.append({"program": program, "slug": slug, "tpl": base, "options": opt_links})
 
-    for _, slug, tpl in entries:
-        write(OUT / f"{slug}.html", major_page(tpl, slug))
-    write(OUT / "index.html", index_page(entries))
+    if len(pages) != len(bases) + sum(len(v) for v in options.values()):
+        raise SystemExit("slug collision between pages")
+    missing = set(options) - set(bases)
+    if missing:
+        raise SystemExit(f"option templates without a base template: {sorted(missing)}")
 
-    update_sitemap(["https://gradgps.com/majors/"] + [f"https://gradgps.com/majors/{s}" for s in sorted(slugs)])
-    print(f"wrote {len(entries)} major page(s) + index to {OUT.relative_to(ROOT)}")
+    for slug, text in pages.items():
+        write(OUT / f"{slug}.html", text)
+    write(OUT / "index.html", index_page(programs))
+    # Drop pages for programs no longer published.
+    for old in OUT.glob("*.html"):
+        if old.stem != "index" and old.stem not in pages:
+            old.unlink()
+            print(f"removed {old.relative_to(ROOT)}")
+
+    update_sitemap(["https://gradgps.com/majors/"] + [f"https://gradgps.com/majors/{s}" for s in sorted(pages)])
+    print(f"wrote {len(pages)} major page(s) ({len(bases)} programs) + index to {OUT.relative_to(ROOT)}")
     return 0
 
 
