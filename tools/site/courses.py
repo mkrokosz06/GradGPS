@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""Generate the per-course SEO pages under website/courses/.
+
+Usage:  python tools/site/courses.py      (after majors.py, which links to these)
+
+One page for every Penn State course a University Park Suggested Academic Plan or
+Entrance to Major gate names (majors.course_page_codes()). Each page answers what the
+bulletin's course entry doesn't on one page: which majors' plans include the course
+and in which semester, which entrance gates it counts toward, which courses need it
+first, and its General Education categories.
+
+Also writes:
+  /courses/                index (departments + gen-ed categories)
+  /courses/<dept>          the published courses in one subject
+  /courses/gen-ed-<cat>    every course carrying one gen-ed attribute
+and the courses block of sitemap.xml.
+
+PSU's course descriptions are deliberately not reproduced; each page links to the
+bulletin entry instead. Prerequisites come from backend/scripts/bulletin_prereqs.json,
+which drops any clause with an escape hatch (placement, permission, standing), so the
+page says so rather than presenting the list as complete.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+from urllib.parse import quote
+
+import majors as M
+
+OUT = M.SITE / "courses"
+esc = M.esc
+
+PREREQS = M.load(M.BACKEND / "scripts" / "bulletin_prereqs.json")
+GEN_ED_RAW = M.load(M.BACKEND / "scripts" / "gen_ed_courses.json")
+GEN_ED_SLUG = {
+    "GA": "arts", "GH": "humanities", "GN": "natural-sciences",
+    "GS": "social-and-behavioral-sciences", "GHW": "health-and-wellness",
+    "GQ": "quantification", "US": "united-states-cultures", "IL": "international-cultures",
+}
+ORDINAL = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th"}
+
+COURSE_CTA = """  <section class="cta">
+    <div class="wrap">
+      <img class="pin" src="/logo.png" width="68" height="68" alt="" aria-hidden="true" />
+      <h2>Planning when to take it?</h2>
+      <p>GradGPS reads your LionPATH transcript and lays out every semester you have left, with each course placed after its prerequisites, including AP, transfer credit and switched majors.</p>
+      <a class="btn btn-navy" href="/download">Get the app</a>
+      <p class="hero-note">Free &middot; iPhone &middot; not affiliated with Penn State</p>
+    </div>
+  </section>"""
+
+
+def bulletin_url(code: str) -> str:
+    return f"https://bulletins.psu.edu/search/?P={quote(code)}"
+
+
+def credits_label(code: str) -> str:
+    c = M.COURSES[code]
+    lo, hi = c.get("credits"), c.get("credits_max")
+    if lo is None:
+        return ""
+    if hi and hi != lo:
+        return f"{M.fmt_cr(lo)}-{M.fmt_cr(hi)} credits"
+    return f"{M.fmt_cr(lo)} credit{'' if lo == 1 else 's'}"
+
+
+def dept_of(code: str) -> str:
+    return code.rsplit(" ", 1)[0]
+
+
+def course_num(code: str) -> tuple[int, str]:
+    m = re.match(r"(\d+)(\w*)", code.rsplit(" ", 1)[1])
+    return (int(m.group(1)), m.group(2)) if m else (0, "")
+
+
+# ── Where each course sits in the published plans ──────────────────────────────
+
+def plan_pages() -> list[tuple[str, str, dict]]:
+    """(page slug, display name, template) for every published plan page, using the
+    same slugs majors.py writes."""
+    bases, options = {}, defaultdict(list)
+    for f in sorted(M.TEMPLATES.glob("*.json")):
+        tpl = M.load(f)
+        if tpl.get("subplan"):
+            options[tpl["program_name"]].append(tpl)
+        else:
+            bases[tpl["program_name"]] = tpl
+    slug_of = M.unique_slugs(sorted(bases))
+    out = []
+    for program, base in bases.items():
+        slug = slug_of[program]
+        opts = options.get(program, [])
+        if opts:
+            for t in opts:
+                out.append((f"{slug}-{M.slugify(t['subplan'])}", f"{program}, {t['subplan']} Option", t))
+        else:
+            out.append((slug, program, base))
+    return out
+
+
+def placements(published: set[str]) -> dict[str, list[dict]]:
+    """course -> [{slug, name, year, season, alternatives}] across every plan page."""
+    out: dict[str, list[dict]] = defaultdict(list)
+    for slug, name, tpl in plan_pages():
+        seen = set()
+        for sem in tpl["semesters"]:
+            for slot in sem["slots"]:
+                codes = [slot["code"]] if slot["type"] == "course" else (slot.get("codes") or [])
+                if slot["type"] not in ("course", "choose_one"):
+                    continue
+                for code in codes:
+                    key = M.canon(code)
+                    if key not in published or (key, slug) in seen:
+                        continue
+                    seen.add((key, slug))
+                    out[key].append({
+                        "slug": slug, "name": name,
+                        "year": sem["year"], "season": sem["term_season"],
+                        "alternatives": [c for c in codes if M.canon(c) != key],
+                    })
+    return out
+
+
+def gates(published: set[str]) -> dict[str, list[tuple[str, str]]]:
+    """course -> [(program, page slug or "")] whose Entrance to Major names it. A program
+    with options links its overview page, not one option; one without a plan, no page."""
+    bases = {}
+    for f in M.TEMPLATES.glob("*.json"):
+        tpl = M.load(f)
+        if not tpl.get("subplan"):
+            bases[tpl["program_name"]] = tpl
+    overview = M.unique_slugs(sorted(bases))
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for program, spec in M.ENTRANCE.items():
+        for code in M.gate_codes(spec):
+            key = M.canon(code)
+            # Only majors with a published page: the spec also holds branch-campus and
+            # plan-less programs (and a few names the scrape cut short).
+            if key in published and program in overview and all(p != program for p, _ in out[key]):
+                out[key].append((program, overview.get(program, "")))
+    return out
+
+
+def prereq_clauses(code: str, key: str = "pre") -> list[list[str]]:
+    rec = PREREQS.get(code) or PREREQS.get(re.sub(r"[WHMXY]$", "", code)) or {}
+    return [c for c in rec.get(key, []) if c]
+
+
+def leads_to(published: set[str]) -> dict[str, set[str]]:
+    """course -> courses that list it as a prerequisite."""
+    out: dict[str, set[str]] = defaultdict(set)
+    for code, rec in PREREQS.items():
+        target = M.canon(code)
+        if not target:
+            continue
+        for clause in rec.get("pre", []):
+            for c in clause:
+                k = M.canon(c)
+                if k and k != target:
+                    out[k].add(target)
+    return out
+
+
+def gen_ed_of(code: str) -> list[str]:
+    rec = GEN_ED_RAW.get(code) or GEN_ED_RAW.get(re.sub(r"[WHMXY]$", "", code))
+    return [a for a in (rec or {}).get("attrs", []) if a in GEN_ED_SLUG]
+
+
+# ── HTML ──────────────────────────────────────────────────────────────────────
+
+def link(code: str, published: set[str]) -> str:
+    key = M.canon(code)
+    if key in published:
+        return f'<a class="c-code" href="/courses/{M.course_slug(key)}">{esc(code)}</a>'
+    return f'<span class="c-code">{esc(code)}</span>'
+
+
+def link_titled(code: str, published: set[str]) -> str:
+    t = M.title_of(code)
+    return link(code, published) + (f' <span class="c-title">{esc(t)}</span>' if t else "")
+
+
+def section(title: str, lede: str, body: str) -> str:
+    lede_html = f'<p class="section-lede">{lede}</p>' if lede else ""
+    return f"""  <section class="block major-block">
+    <div class="wrap">
+      <h2>{title}</h2>
+      {lede_html}
+      <div class="prose major-prose">{body}</div>
+    </div>
+  </section>"""
+
+
+def when_label(p: dict) -> str:
+    return f'{ORDINAL.get(p["year"], str(p["year"]) + "th")} year, {M.TERMS.get(p["season"], p["season"])}'
+
+
+def typical_year(places: list[dict]) -> str | None:
+    if not places:
+        return None
+    year, n = Counter(p["year"] for p in places).most_common(1)[0]
+    word = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth"}.get(year)
+    if not word or n * 2 < len(places):
+        return None
+    return f"usually in the {word} year"
+
+
+def course_page(code: str, published: set[str], places: list[dict], gate_list: list[tuple[str, str]],
+                unlocks: set[str]) -> str:
+    title = M.COURSES[code]["title"]
+    cr = credits_label(code)
+    slug = M.course_slug(code)
+    url = f"https://gradgps.com/courses/{slug}"
+    dept = dept_of(code)
+    cats = gen_ed_of(code)
+    n = len(places)
+
+    when = typical_year(places)
+    if n:
+        reach = f"It appears in {n} University Park major plan{'' if n == 1 else 's'}" + (f", {when}" if when else "") + "."
+    else:
+        reach = "It counts toward the Entrance to Major for the programs below."
+    page_title = f"{code}: {title} | Penn State"
+    if len(page_title) > 65:
+        page_title = f"{code}: {title}"
+    desc_bits = [f"{code} ({cr})" if cr else code, f"at Penn State: {title}."]
+    if n:
+        desc_bits.append(f"Which of {n} majors' suggested plans include it and in which semester,")
+    else:
+        desc_bits.append("Which majors' entrance requirements include it,")
+    desc_bits.append("its prerequisites, and what it unlocks.")
+    desc = " ".join(desc_bits)
+
+    head = M.meta(page_title, desc, url, [
+        ("Home", "https://gradgps.com/"), ("Courses", "https://gradgps.com/courses/"),
+        (dept, f"https://gradgps.com/courses/{M.slugify(dept)}"), (code, url),
+    ])
+
+    facts = [esc(cr)] if cr else []
+    facts += [f'<a href="/courses/gen-ed-{GEN_ED_SLUG[c]}">{esc(M.GEN_ED[c])} ({c})</a>' for c in cats]
+
+    parts = []
+    if places:
+        rows = []
+        for p in sorted(places, key=lambda p: (p["year"], p["season"] != "FA", p["name"].lower())):
+            alt = ""
+            if p["alternatives"]:
+                alt = '<span class="m-meta"> or ' + ", ".join(link(c, published) for c in p["alternatives"]) + "</span>"
+            rows.append(f'<tr><td><a href="/majors/{p["slug"]}">{esc(p["name"])}</a>{alt}</td>'
+                        f'<td class="cr">{when_label(p)}</td></tr>')
+        parts.append(section(
+            f"Majors whose plan includes {esc(code)}",
+            "From each major&rsquo;s Penn State suggested academic plan, with the semester it&rsquo;s scheduled in. "
+            "&ldquo;Or&rdquo; means the plan lets you take another course instead.",
+            f'<div class="sem course-sem"><table><thead><tr><th scope="col">Major</th><th scope="col" class="cr">When</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>',
+        ))
+    if gate_list:
+        items = "".join(
+            f'<li><a href="/majors/{s}">{esc(p)}</a></li>' if s else f"<li>{esc(p)}</li>"
+            for p, s in sorted(gate_list, key=lambda x: x[0].lower())
+        )
+        parts.append(section(
+            "Counts toward Entrance to Major",
+            f"These majors list {esc(code)} (or it as one of the options) among the courses to finish before entering the major.",
+            f'<ul class="major-list">{items}</ul>',
+        ))
+
+    pre, co = prereq_clauses(code), prereq_clauses(code, "co")
+    if pre or co:
+        lines = []
+        for clause in pre:
+            lines.append("<li>" + M.OR.join(link_titled(c, published) for c in clause) + "</li>")
+        for clause in co:
+            lines.append("<li>" + M.OR.join(link_titled(c, published) for c in clause)
+                         + ' <span class="m-meta">(can be taken at the same time)</span></li>')
+        body = (f'<ul class="req-list">{"".join(lines)}</ul>'
+                f'<p>Some prerequisites can also be met by placement, permission or class standing, and those aren&rsquo;t listed here. '
+                f'<a href="{bulletin_url(code)}">Check the bulletin</a> for the full rule.</p>')
+        parts.append(section("Before you take it", "Each line is one requirement; any course on the line meets it.", body))
+
+    if unlocks:
+        items = "".join(f"<li>{link_titled(c, published)}</li>"
+                        for c in sorted(unlocks, key=lambda c: (dept_of(c), course_num(c))))
+        parts.append(section("What it leads to", f"Courses that list {esc(code)} as a prerequisite.",
+                             f'<ul class="req-list">{items}</ul>'))
+
+    main = f"""  <div class="wrap page-head">
+    <p class="kicker"><a href="/courses/">Courses</a> &rsaquo; <a href="/courses/{M.slugify(dept)}">{esc(dept)}</a> &rsaquo; {esc(code)}</p>
+    <h1>{esc(code)}: {esc(title)}</h1>
+    <p class="lede">{" &middot; ".join(facts)}{"<br />" if facts else ""}{reach}</p>
+    <p class="source">Course description and full details: <a href="{bulletin_url(code)}">{esc(code)} in the Penn State Undergraduate Bulletin</a>.
+    GradGPS is an independent student project and isn&rsquo;t affiliated with Penn State.</p>
+  </div>
+
+{chr(10).join(parts)}
+
+{COURSE_CTA}"""
+    return M.page(head, "page-major page-course", main)
+
+
+def list_page(slug: str, title: str, h1: str, lede: str, desc: str, crumbs: list[tuple[str, str]],
+              codes: list[str], published: set[str]) -> str:
+    url = f"https://gradgps.com/courses/{slug}" if slug else "https://gradgps.com/courses/"
+    head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", "https://gradgps.com/courses/")] + crumbs)
+    items = "".join(
+        f'<li><span>{link_titled(c, published)}</span> <span class="m-meta">{esc(credits_label(c))}</span></li>'
+        for c in codes
+    )
+    kicker = '<a href="/courses/">Courses</a> &rsaquo; ' + esc(crumbs[-1][0]) if crumbs else ""
+    main = f"""  <div class="wrap page-head">
+    <p class="kicker">{kicker}</p>
+    <h1>{h1}</h1>
+    <p class="lede">{lede}</p>
+  </div>
+
+  <div class="wrap prose">
+    <ul class="major-list course-list">{items}</ul>
+  </div>
+
+{M.CTA}"""
+    return M.page(head, "page-majors", main)
+
+
+def index_page(depts: dict[str, list[str]]) -> str:
+    url = "https://gradgps.com/courses/"
+    n = sum(len(v) for v in depts.values())
+    title = "Penn State Courses in University Park Major Plans | GradGPS"
+    desc = (f"{n} Penn State courses: which majors' suggested academic plans include each one and when, "
+            "prerequisites, and General Education course lists by category.")
+    head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", url)])
+    gen = "".join(f'<li><a href="/courses/gen-ed-{s}">{esc(M.GEN_ED[c])} ({c})</a></li>' for c, s in GEN_ED_SLUG.items())
+    dl = "".join(
+        f'<li><a href="/courses/{M.slugify(d)}">{esc(d)}</a> <span class="m-meta">{len(v)} course{"" if len(v) == 1 else "s"}</span></li>'
+        for d, v in sorted(depts.items())
+    )
+    main = f"""  <div class="wrap page-head">
+    <h1>Penn State courses, in context.</h1>
+    <p class="lede">
+      Every course a University Park suggested academic plan names: which majors take it, in which semester,
+      what you need first and what it unlocks.
+    </p>
+  </div>
+
+  <div class="wrap prose">
+    <h2>General Education by category</h2>
+    <ul class="major-list">{gen}</ul>
+    <h2>By subject</h2>
+    <ul class="major-list">{dl}</ul>
+  </div>
+
+{M.CTA}"""
+    return M.page(head, "page-majors", main)
+
+
+def main() -> int:
+    published = M.course_page_codes()
+    where = placements(published)
+    gate_map = gates(published)
+    unlock = leads_to(published)
+
+    pages: dict[str, str] = {}
+    depts: dict[str, list[str]] = defaultdict(list)
+    for code in sorted(published, key=lambda c: (dept_of(c), course_num(c))):
+        pages[M.course_slug(code)] = course_page(code, published, where.get(code, []), gate_map.get(code, []),
+                                                 unlock.get(code, set()))
+        depts[dept_of(code)].append(code)
+
+    for d, codes in depts.items():
+        slug = M.slugify(d)
+        if slug in pages:
+            raise SystemExit(f"department slug collides with a course page: {slug}")
+        pages[slug] = list_page(
+            slug, f"{d} Courses at Penn State: Majors, Prerequisites | GradGPS",
+            f"{esc(d)} courses at Penn State",
+            f"The {esc(d)} courses that University Park suggested academic plans name. Open one to see which majors take it and when.",
+            f"{len(codes)} Penn State {d} courses with credits, the majors whose suggested plans include each, and prerequisites.",
+            [(d, f"https://gradgps.com/courses/{slug}")], codes, published,
+        )
+
+    for cat, s in GEN_ED_SLUG.items():
+        name = M.GEN_ED[cat]
+        codes = sorted({k for k in (M.canon(c) for c, r in GEN_ED_RAW.items() if cat in r.get("attrs", [])) if k},
+                       key=lambda c: (dept_of(c), course_num(c)))
+        slug = f"gen-ed-{s}"
+        pages[slug] = list_page(
+            slug, f"Penn State {name} ({cat}) Gen Ed Courses: Full List",
+            f"Penn State {esc(name)} ({cat}) courses",
+            f"All {len(codes)} courses that carry the {esc(name)} ({cat}) General Education attribute in the Penn State bulletin.",
+            f"Every Penn State course that counts for {name} ({cat}) General Education: {len(codes)} courses with titles and credits.",
+            [(f"{name} ({cat})", f"https://gradgps.com/courses/{slug}")], codes, published,
+        )
+
+    for slug, text in pages.items():
+        M.write(OUT / f"{slug}.html", text)
+    M.write(OUT / "index.html", index_page(depts))
+    for old in OUT.glob("*.html"):
+        if old.stem != "index" and old.stem not in pages:
+            old.unlink()
+            print(f"removed {old.relative_to(M.ROOT)}")
+
+    M.update_sitemap(["https://gradgps.com/courses/"] + [f"https://gradgps.com/courses/{s}" for s in sorted(pages)],
+                     marker="courses")
+    print(f"wrote {len(published)} course pages, {len(depts)} subject pages, {len(GEN_ED_SLUG)} gen-ed pages + index")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

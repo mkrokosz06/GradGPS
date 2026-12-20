@@ -1160,6 +1160,16 @@ Titles lead with PSU's own phrase, "<Major> Suggested Academic Plan | Penn State
 students search. Pages for templates that disappear are deleted on the next run.
 A GPA floor is published only when the bulletin names exactly one figure (`gpa_candidates` is unreliable
 otherwise). `build.py` now walks subdirectories. Search Console is verified (Domain property via GoDaddy).
+Meta descriptions (Dec 20 2026, after 7K impressions at 0.8% CTR) are concrete: credits, the first
+courses in the major's own subject, and the entrance bar ("Entrance to Major: 5 courses, C or better, 2.60 GPA").
+
+**Course pages** (Dec 20 2026): `python tools/site/courses.py` (run after `majors.py`) writes
+`website/courses/<code-slug>.html` for every bulletin course a UP plan or entrance gate names (~2,290):
+which plan pages schedule it and when, entrance gates it counts toward, prerequisites/corequisites
+(`bulletin_prereqs.json`, which drops escape-hatch clauses, so the page says so), courses it unlocks,
+and gen-ed attributes. Plus `/courses/<dept>` subject lists, `/courses/gen-ed-<category>` (every course
+with that attribute) and the `<!-- courses -->` sitemap block. **No PSU course descriptions are copied**
+(open legal item); each page links the bulletin entry. Major pages link their plan course codes to these.
 
 **Download CTA.** GradGPS is public on the App Store (app ID `6803643612`, since Sept 28 2026). Every
 "Get the app" CTA points at `/download`; `website/beta.html` is a noindex redirect stub kept so the old

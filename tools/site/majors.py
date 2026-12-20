@@ -22,7 +22,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
@@ -66,6 +66,35 @@ def title_of(code: str) -> str:
     return ""
 
 
+def canon(code: str) -> str | None:
+    """The bulletin's key for a plan code ('ETI 300W' stays, 'MATH 140H' -> 'MATH 140'
+    only when the suffixed form isn't its own course), or None if it isn't listed."""
+    for c in (code, re.sub(r"[WHMXY]$", "", code)):
+        if c in COURSES:
+            return c
+    return None
+
+
+def course_slug(code: str) -> str:
+    """'CMPSC 131' -> 'cmpsc-131', 'A-I 100' -> 'a-i-100'."""
+    return slugify(code)
+
+
+def course_page_codes() -> set[str]:
+    """Courses that get a page under /courses/: every bulletin course a University Park
+    suggested plan or Entrance to Major gate names. tools/site/courses.py writes them;
+    the major pages link to them."""
+    codes = set()
+    for f in TEMPLATES.glob("*.json"):
+        for sem in load(f)["semesters"]:
+            for slot in sem["slots"]:
+                for c in ([slot["code"]] if slot["type"] == "course" else slot.get("codes") or []):
+                    codes.add(c)
+    for spec in ENTRANCE.values():
+        codes |= gate_codes(spec)
+    return {k for k in (canon(c) for c in codes) if k}
+
+
 def fmt_cr(x: float) -> str:
     return f"{x:g}"
 
@@ -97,9 +126,18 @@ def years_label(tpl: dict) -> str:
 GATE_TAG = ' <span class="gate-tag">Entrance</span>'
 
 
+_LINKED: set[str] | None = None
+
+
 def course_html(code: str) -> str:
+    global _LINKED
+    if _LINKED is None:
+        _LINKED = course_page_codes()
     t = title_of(code)
     title = f' <span class="c-title">{esc(t)}</span>' if t else ""
+    key = canon(code)
+    if key in _LINKED:
+        return f'<a class="c-code" href="/courses/{course_slug(key)}">{esc(code)}</a>{title}'
     return f'<span class="c-code">{esc(code)}</span>{title}'
 
 
@@ -242,6 +280,37 @@ def entrance_section(spec: dict | None, source: str) -> str:
   </section>"""
 
 
+def entrance_summary(spec: dict | None) -> str:
+    """'5 courses, C or better, 2.60 GPA' — only facts the spec states unambiguously."""
+    if not spec:
+        return ""
+    bits = []
+    if spec["groups"]:
+        n = len(spec["groups"])
+        bits.append(f"{n} course{'' if n == 1 else 's'}")
+        if spec.get("min_grade"):
+            bits.append(f"{spec['min_grade']} or better")
+    if spec.get("gpa_min") and len(spec.get("gpa_candidates") or []) <= 1:
+        bits.append(f"{spec['gpa_min']:.2f} GPA")
+    return ", ".join(bits)
+
+
+def snippet(tpl: dict, spec: dict | None, subject: str) -> str:
+    """The meta description: concrete enough to answer the search in the snippet itself
+    (first courses, credit total, entrance bar), because the generic one drew <1% CTR."""
+    named = [s["code"] for sem in tpl["semesters"] for s in sem["slots"] if s["type"] == "course"]
+    depts = Counter(c.rsplit(" ", 1)[0] for c in named)
+    first = [s["code"] for s in tpl["semesters"][0]["slots"]
+             if s["type"] == "course" and not s["code"].startswith(("PSU ", "LA 83", "LA 283"))]
+    # The major's own subject first (ECON 102 before ENGL 15 for Economics).
+    first = sorted(first, key=lambda c: -depts[c.rsplit(" ", 1)[0]])[:2]
+    start = f" starting with {' and '.join(first)}" if first else ""
+    ent = entrance_summary(spec)
+    tail = f" Entrance to Major: {ent}." if ent else " Plus the Entrance to Major requirements."
+    return (f"{subject} at Penn State, semester by semester: "
+            f"{fmt_cr(tpl['total_credits'])} credits{start}.{tail}")
+
+
 def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> str:
     """One plan page. `parent` = (overview slug, option name) for an option's plan."""
     program = tpl["program_name"]
@@ -269,10 +338,7 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
         crumbs = [(name, url)]
         kicker = f'<a href="/majors/">Majors</a> &rsaquo; {esc(program)}'
 
-    desc = (
-        f"Penn State's suggested academic plan for {subject} at University Park: the {yrs}, "
-        f"{total}-credit route semester by semester, every course titled, plus the Entrance to Major requirements."
-    )
+    desc = snippet(tpl, spec, subject)
     head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", "https://gradgps.com/majors/")] + crumbs)
     gate_note = (
         f'<p class="legend"><span class="gate-tag">Entrance</span> marks a course that counts toward the Entrance to Major requirements.</p>'
@@ -382,15 +448,15 @@ def index_page(programs: list[dict]) -> str:
     return page(head, "page-majors", main)
 
 
-def update_sitemap(urls: list[str]) -> None:
+def update_sitemap(urls: list[str], marker: str = "majors") -> None:
     path = SITE / "sitemap.xml"
     xml = path.read_text(encoding="utf-8")
     today = date.today().isoformat()
-    block = "  <!-- majors -->\n" + "".join(
+    block = f"  <!-- {marker} -->\n" + "".join(
         f"  <url><loc>{u}</loc><lastmod>{today}</lastmod></url>\n" for u in urls
-    ) + "  <!-- /majors -->\n"
-    if "<!-- majors -->" in xml:
-        old = re.search(r"  <!-- majors -->\n.*?  <!-- /majors -->\n", xml, re.DOTALL).group(0)
+    ) + f"  <!-- /{marker} -->\n"
+    if f"<!-- {marker} -->" in xml:
+        old = re.search(rf"  <!-- {marker} -->\n.*?  <!-- /{marker} -->\n", xml, re.DOTALL).group(0)
         # Keep lastmod stable when the URL list hasn't changed.
         if re.sub(r"<lastmod>[^<]*</lastmod>", "", old) == re.sub(r"<lastmod>[^<]*</lastmod>", "", block):
             return
@@ -398,7 +464,7 @@ def update_sitemap(urls: list[str]) -> None:
     else:
         xml = xml.replace("</urlset>", block + "</urlset>")
     path.write_text(xml, encoding="utf-8")
-    print("updated website/sitemap.xml")
+    print(f"updated website/sitemap.xml ({marker})")
 
 
 def write(path: Path, text: str) -> None:
