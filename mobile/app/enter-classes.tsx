@@ -223,15 +223,23 @@ export default function EnterClassesScreen() {
     const n = Math.min(MAX_SEMESTERS, Math.max(1, termIndex(w.current_term) - earliest + 1));
     const terms = termsFor(w.current_term, n);
     setSemNum(n);
+    // Terms after the newest one saved (a fall entry reopened in spring) are new:
+    // they start from the plan, like a first walkthrough, instead of empty.
+    const latest = regular.length ? Math.max(...regular.map(termIndex)) : termIndex(w.current_term);
     const built: Card[] = [];
     terms.forEach((t, k) => {
-      built.push(prefilledCard(buildSlots(w, built, terms.slice(0, k + 1), xfer)[k], byTerm[t] ?? []));
+      built.push(termIndex(t) > latest
+        ? emptyCard()
+        : prefilledCard(buildSlots(w, built, terms.slice(0, k + 1), xfer)[k], byTerm[t] ?? []));
     });
     setCards(built);
     setTransfer(xfer);
     setBelowC(low);
     setAllC(Object.keys(low).length === 0);
-    setStep(n + 3);   // review
+    const firstNew = terms.findIndex((t) => termIndex(t) > latest);
+    // Up to date: straight to review. Behind: the first new semester's card
+    // (steps 1..n are the cards), then on through transfer and grades.
+    setStep(firstNew >= 0 ? firstNew + 1 : n + 3);
   }
 
   function termsFor(current: string, n: number): string[] {

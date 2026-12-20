@@ -14,7 +14,7 @@ import { CoursePickerModal } from "../../components/CoursePickerModal";
 import { SubstitutionModal } from "../../components/SubstitutionModal";
 import { useAuth } from "../../context/AuthContext";
 import { getAudit, type AuditSummary } from "../../services/auditService";
-import { getTimeline, type TimelineData, type TimelineCourse, type Semester } from "../../services/timelineService";
+import { getTimeline, type TimelineData, type TimelineCourse, type Semester, type TranscriptStale } from "../../services/timelineService";
 import { putChoice, deleteChoice, type ChoicePayload } from "../../services/userChoicesService";
 import { useInProgressEditor } from "../../components/InProgressEditor";
 import { openFocusPicker } from "../../components/ApplicationFocusCard";
@@ -120,6 +120,50 @@ function NoTranscriptBanner() {
   );
 }
 
+// ── Out-of-date transcript banner ─────────────────────────────────────────────
+
+/** "FA 2026" -> "Fall 2026". */
+function termName(t: string): string {
+  const [season, year] = t.split(" ");
+  const word = season === "FA" ? "Fall" : season === "SP" ? "Spring" : season === "SU" ? "Summer" : season;
+  return `${word} ${year ?? ""}`.trim();
+}
+
+/** The transcript is from an earlier term, so the plan is guessing at this
+ *  semester. Self-reported students update their classes; everyone else
+ *  uploads the newer transcript. */
+function StaleTranscriptBanner({ stale, selfReported }: { stale: TranscriptStale; selfReported: boolean }) {
+  const router = useRouter();
+  const from = termName(stale.transcript_term);
+  const now  = termName(stale.current_term);
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => selfReported
+        ? router.navigate("/enter-classes" as any)
+        : router.navigate({ pathname: "/upload", params: { stale: from } } as any)}
+      style={{
+        backgroundColor: "#fffbeb", borderRadius: 16,
+        paddingHorizontal: 18, paddingVertical: 14,
+        marginBottom: 14, borderWidth: 1, borderColor: "#fde68a",
+        flexDirection: "row", alignItems: "center", gap: 12,
+      }}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: "#92400e", fontSize: 13, fontWeight: "700", marginBottom: 2 }}>
+          {selfReported ? `Your classes are from ${from}` : `Your transcript is from ${from}`}
+        </Text>
+        <Text style={{ color: "#a16207", fontSize: 12, lineHeight: 17 }}>
+          {selfReported
+            ? `Add your ${now} classes so your plan stays accurate.`
+            : `Upload your latest transcript to add your ${from} grades and ${now} classes.`}
+        </Text>
+      </View>
+      <Text style={{ color: "#92400e", fontSize: 16 }}>→</Text>
+    </TouchableOpacity>
+  );
+}
+
 // ── State 3: Registration view ────────────────────────────────────────────────
 
 function CurrentSemesterStrip({ semester, credits, onEditInProgress }: { semester: Semester; credits: number; onEditInProgress?: (course: TimelineCourse) => void }) {
@@ -150,7 +194,9 @@ function CurrentSemesterStrip({ semester, credits, onEditInProgress }: { semeste
               backgroundColor: "#fef3c7", borderRadius: 6,
               paddingHorizontal: 8, paddingVertical: 2,
             }}>
-              <Text style={{ color: "#92400e", fontSize: 10, fontWeight: "700" }}>In Progress</Text>
+              <Text style={{ color: "#92400e", fontSize: 10, fontWeight: "700" }}>
+                {semester.projected ? "Planned" : "In Progress"}
+              </Text>
             </View>
           </View>
           {onEditInProgress ? (
@@ -201,6 +247,10 @@ function RegistrationCourseRow({ course, onEdit, onEditInProgress }: { course: T
     } else if (course.pool_ref === "application_focus") {
       // The server names it: "Application Focus (please select one)" before a
       // focus is picked, "<area> course" after — not a generic elective pool.
+      poolLabel = course.course_code;
+    } else if (course.pool_needed_credits == null && course.pool_needed_courses == null) {
+      // A plan placeholder with no stated size ("General Education", "Pick from
+      // … List"): the server's own label, as the timeline shows it.
       poolLabel = course.course_code;
     } else {
       const needed = course.pool_needed_credits ?? course.pool_needed_courses ?? 0;
@@ -552,8 +602,17 @@ export default function HomeScreen() {
           {greeting(name)}
         </Text>
 
+        {hasTranscript && timeline?.transcript_stale ? (
+          <StaleTranscriptBanner stale={timeline.transcript_stale} selfReported={!!timeline.self_reported} />
+        ) : null}
+
         {hasTranscript && currentSem ? (
-          <CurrentSemesterStrip semester={currentSem} credits={audit!.transcript_credits} onEditInProgress={openInProgressMenu} />
+          <CurrentSemesterStrip
+            semester={currentSem}
+            credits={audit!.transcript_credits}
+            // A projected semester holds plan slots, not registered classes.
+            onEditInProgress={currentSem.projected ? undefined : openInProgressMenu}
+          />
         ) : !hasTranscript ? (
           <NoTranscriptBanner />
         ) : null}

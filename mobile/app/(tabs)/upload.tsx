@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as DocumentPicker from "expo-document-picker";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../context/AuthContext";
 import { NavHeader } from "../../components/NavHeader";
 import { LoadingOverlay } from "../../components/LoadingOverlay";
@@ -33,6 +33,9 @@ import {
 export default function UploadScreen() {
   const { userId } = useAuth();
   const router = useRouter();
+  // Set by the home screen's "transcript is out of date" banner ("Spring 2026"):
+  // the replace button is at the bottom of a long list, so offer it up top too.
+  const { stale } = useLocalSearchParams<{ stale?: string }>();
 
   const [transcript, setTranscript] = useState<TranscriptData | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -151,6 +154,7 @@ export default function UploadScreen() {
     try {
       const data = await uploadTranscript(userId!, file.uri, file.name ?? "transcript.pdf", ack);
       setResult(data);
+      if (stale) router.setParams({ stale: undefined } as any);   // the new one is current
       setTimeout(() => router.navigate("/(tabs)/" as any), 1500);
     } catch (e: any) {
       // Official-transcript consent gate: warn, then re-upload with the ack flag.
@@ -234,6 +238,28 @@ export default function UploadScreen() {
               {selfReported ? " · self-reported" : ""}
             </Text>
           </View>
+
+          {stale && !selfReported ? (
+            <View style={{
+              backgroundColor: "#fffbeb", borderRadius: 14, padding: 16, marginBottom: 20,
+              borderWidth: 1, borderColor: "#fde68a",
+            }}>
+              <Text style={{ color: "#92400e", fontSize: 13, fontWeight: "700", marginBottom: 4 }}>
+                This transcript is from {stale}
+              </Text>
+              <Text style={{ color: "#a16207", fontSize: 12, lineHeight: 17, marginBottom: 12 }}>
+                Download your latest unofficial transcript from LionPATH and upload it here.
+              </Text>
+              <TouchableOpacity
+                onPress={pickAndUpload}
+                disabled={uploading || deleting}
+                activeOpacity={0.85}
+                style={{ backgroundColor: "#1a3a6b", borderRadius: 12, paddingVertical: 12, alignItems: "center" }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "700" }}>Upload new transcript</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           {/* Course list by term */}
           {transcript.terms.map((termGroup) => {

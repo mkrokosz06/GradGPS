@@ -28,6 +28,7 @@ import credential_choices
 from credentials_audit import audit_declared_credentials
 import entrance_to_major
 import course_prereqs
+from self_report import current_term as calendar_term_now
 
 router = APIRouter()
 
@@ -43,6 +44,32 @@ def _term_key(term: str) -> tuple[int, int]:
         return (9999, 99)
     season, year = parts[0], parts[1]
     return (int(year), _SEASON_ORDER.get(season, 99))
+
+
+_REAL_TERM = re.compile(r"^(FA|SP|SU) \d{4}$")
+
+
+def _prev_term(term: str) -> str:
+    """The Fall/Spring term before a Fall/Spring term ('SP 2027' -> 'FA 2026')."""
+    season, year = term.split()
+    return f"FA {int(year) - 1}" if season == "SP" else f"SP {year}"
+
+
+def _stale_transcript_term(terms: list[str], calendar_term: str) -> str | None:
+    """The transcript's latest term when it is behind the calendar, else None.
+
+    A transcript uploaded in the fall still shows that fall in progress in
+    January, so the plan treated the spring the student is sitting in as the
+    next one to register for. A summer term counts toward the fall after it,
+    the same rule `self_report.current_term` uses for the calendar.
+    """
+    real = sorted((t for t in terms if _REAL_TERM.match(t)), key=_term_key)
+    if not real:
+        return None
+    latest = real[-1]
+    season, year = latest.split()
+    effective = f"FA {year}" if season == "SU" else latest
+    return latest if _term_key(effective) < _term_key(calendar_term) else None
 
 
 def _term_label(term: str) -> str:
@@ -1904,6 +1931,20 @@ def _relieve_overload(future: list[dict]) -> list[dict]:
     return future
 
 
+def _mark_projected_current(future: list[dict], calendar_term: str) -> None:
+    """With a stale transcript, the planned semester for the term under way is
+    the current one (`projected`: from the plan, not the student's real classes),
+    so the next one to register for is the one after it. It is already under
+    way, so no class may be moved into it."""
+    for sem in future:
+        if sem["term"] == calendar_term:
+            sem["status"] = "current"
+            sem["projected"] = True
+        for c in sem.get("courses", []):
+            if calendar_term in (c.get("movable_terms") or []) and sem["term"] != calendar_term:
+                c["movable_terms"] = [t for t in c["movable_terms"] if t != calendar_term]
+
+
 @router.get("")
 def get_timeline(user_id: str = Depends(get_user_id)):
     # ── 1. User ──────────────────────────────────────────────────────────────
@@ -1941,6 +1982,13 @@ def get_timeline(user_id: str = Depends(get_user_id)):
         if any(c.get("status") == "in_progress" for c in term_map[t]):
             current_term = t
             break
+
+    # A transcript from an earlier term: its "in progress" classes are over, so
+    # no transcript term is current and the plan picks up from the calendar.
+    calendar_term = calendar_term_now()
+    stale_term = _stale_transcript_term(sorted_terms, calendar_term)
+    if stale_term:
+        current_term = None
 
     # Build completed / current semester objects
     semesters = []
@@ -1980,6 +2028,9 @@ def get_timeline(user_id: str = Depends(get_user_id)):
             "label":   _term_label(t),
             "status":  status,
             "credits": credits,
+            # The term is over but these classes still read in progress.
+            **({"awaiting_grades": True} if stale_term and any(
+                c.get("status") == "in_progress" for c in courses) else {}),
             "courses": [
                 {
                     "course_code":    _transcript_display_code(c),
@@ -2047,6 +2098,9 @@ def get_timeline(user_id: str = Depends(get_user_id)):
 
     # ── 5. Build future semesters ────────────────────────────────────────────
     base_term = sorted_terms[-1] if sorted_terms else "SP 2026"
+    if stale_term and _term_key(base_term) < _term_key(_prev_term(calendar_term)):
+        # Several terms behind: start the plan at the term under way, not in the past.
+        base_term = _prev_term(calendar_term)
 
     # SAP hybrid: if this major has a published-plan template, follow it (ordered,
     # prerequisite-sequenced, complete to 120 cr) and reflow the student's real
@@ -2180,6 +2234,8 @@ def get_timeline(user_id: str = Depends(get_user_id)):
 
     _mark_movable_terms(future, done_codes, tsem, _locked,
                         (gate or {}).get("major_courses_from"))
+    if stale_term:
+        _mark_projected_current(future, calendar_term)
     semesters.extend(future)
 
     # Recommended courses often come from major rows with no title — fill from the
@@ -2214,6 +2270,12 @@ def get_timeline(user_id: str = Depends(get_user_id)):
             }
             for c in credential_audits
         ],
+        # Set when the transcript is from an earlier term than today's; the app
+        # asks for a new upload (or, self-reported, an update). Absent otherwise.
+        **({"transcript_stale": {
+            "transcript_term": stale_term,
+            "current_term":    calendar_term,
+        }} if stale_term else {}),
         # Entrance to Major, each unmet group carrying the slot_key the checklist
         # writes a course pick / optional semester against. `None` for the 18
         # majors that publish no gate; an older build ignores the key.

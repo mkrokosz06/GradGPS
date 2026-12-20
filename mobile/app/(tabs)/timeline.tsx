@@ -564,13 +564,17 @@ function ContentPanel({
   const isCurrent  = semester.status === "current";
   const isUpcoming = semester.status === "upcoming";
 
-  const statusLabel = isCurrent
+  const statusLabel = isCurrent && semester.projected
+    ? "Planned · update your classes to see what you're taking"
+    : isCurrent
     ? "In Progress"
+    : semester.awaiting_grades
+    ? "Awaiting grades"
     : isUpcoming
     ? "Recommended"
     : `${semester.credits} credits earned`;
 
-  const statusColor = isCurrent ? "text-progress" : isUpcoming ? "text-navy" : "text-done";
+  const statusColor = isCurrent || semester.awaiting_grades ? "text-progress" : isUpcoming ? "text-navy" : "text-done";
 
   return (
     <View className="flex-1">
@@ -606,7 +610,7 @@ function ContentPanel({
                   ? (course) => onEditCourse(course, semester.term, semester.label)
                   : undefined
               }
-              onEditInProgress={isCurrent ? onEditInProgress : undefined}
+              onEditInProgress={isCurrent && !semester.projected ? onEditInProgress : undefined}
             />
           ))
         )}

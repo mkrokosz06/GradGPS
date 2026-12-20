@@ -4,7 +4,7 @@ AI advisor app for Penn State students. FastAPI backend + React Native (Expo) mo
 
 **Status:** publicly released on the App Store since Sept 28 2026 (1.1.0, app ID `6803643612`).
 1.1.1 (build 11) released Oct 2 2026. **1.2.0 (build 13: no-transcript mode, minor/certificate counting,
-"Update available" alert) is the current release.** OTA updates (`eas update`) target the runtime of the
+"Update available" alert) is the current release.** 1.3.0 (out-of-date transcript handling) is in progress. OTA updates (`eas update`) target the runtime of the
 app version (`appVersion` policy): an OTA published for 1.2.0 reaches 1.2.0 installs only.
 Prod has real users — a push to `main` deploys immediately.
 
@@ -531,6 +531,23 @@ row's `degree` attribute with the `", Minor"` / `", Certificate"` name suffix as
 anything unlabelled — dropping only what is positively identified as non-degree.
 
 **University Park scoping.** `is_up_program()` in `routers/programs.py` is the single authoritative definition of "a UP program" — a **denylist** (fail-safe: an unknown name is kept) with two parts: non-UP campus keywords in the name, plus `program_data/non_up_programs.json`, every degree program the bulletin's index lists *without* University Park. The name test alone leaked **41** branch-campus majors with no campus parenthetical (`Law and Society, B.A.`, `Engineering, B.S.`, `Social Work, B.S.W.` …) into the picker; with the file it shows **184**, exactly the bulletin's UP degree list minus ROTC ×3 and the B.Phil. Refresh with `python scripts/scrape_program_campuses.py`. It only scopes the *picker* — `/programs/select` and the audit don't consult it, so an existing user on one of those 41 keeps working. SAP templates are UP-only.
+
+### Out-of-date transcripts (1.3.0, Dec 2026)
+A transcript uploaded in the fall still shows that fall in progress in January, and the timeline takes
+its "current" term from the transcript, so the plan ran a semester behind (Spring offered as the
+semester to register for while students plan Fall). `GET /timeline` now compares the newest transcript
+term with the calendar term (`self_report.current_term`: Jan-May = SP, Jun-Dec = FA; a summer term
+counts toward its fall). When behind (`_stale_transcript_term`):
+- no transcript term is `current`; one with leftover in-progress classes gets `awaiting_grades`;
+- the plan starts at the calendar term (`base_term` moved up if several terms behind), and that planned
+  semester becomes `status: "current"` + `projected: true` (`_mark_projected_current`), so the next
+  `upcoming` is the semester actually being planned. Nothing may be moved into it (`movable_terms`);
+- the response carries `transcript_stale: {transcript_term, current_term}`.
+Older builds read the shifted statuses without the new fields (fine: next semester is right). 1.3.0
+adds the home banner (upload screen with an "Upload new transcript" prompt at the top, or, if
+self-reported, the walkthrough), a "Planned" badge, and "Awaiting grades" on the timeline. A reopened
+self-reported walkthrough that is behind starts at the first new semester's card, pre-checked from
+the plan, instead of review. Tests: `tests/test_stale_transcript.py`.
 
 ### Manual class editing (transcript course CRUD)
 Students who registered classes in summer sometimes swap one before the term starts — not worth

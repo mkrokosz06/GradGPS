@@ -58,6 +58,16 @@ export type Semester = {
   status:  "completed" | "current" | "upcoming";
   credits: number;
   courses: TimelineCourse[];
+  /** The transcript is from an earlier term: this term is over, its classes still read in progress. */
+  awaiting_grades?: boolean;
+  /** "current" from the plan, not the student's real classes (stale transcript). */
+  projected?: boolean;
+};
+
+/** Set when the newest transcript term is behind today's term. */
+export type TranscriptStale = {
+  transcript_term: string;   // e.g. "FA 2026"
+  current_term:    string;   // e.g. "SP 2027"
 };
 
 /** One requirement of the Entrance to Major gate: take any ONE branch in full.
@@ -108,6 +118,8 @@ export type TimelineData = {
   semesters:          Semester[];
   /** History was entered by the student, not parsed from a transcript. */
   self_reported?:     boolean;
+  /** Absent when the transcript is up to date (and on older backends). */
+  transcript_stale?:  TranscriptStale;
   /** `null` for the majors that publish no gate, and absent on older backends. */
   entrance_to_major?: EntranceToMajor | null;
 };
