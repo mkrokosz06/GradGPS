@@ -1171,6 +1171,22 @@ and gen-ed attributes. Plus `/courses/<dept>` subject lists, `/courses/gen-ed-<c
 with that attribute) and the `<!-- courses -->` sitemap block. **No PSU course descriptions are copied**
 (open legal item); each page links the bulletin entry. Major pages link their plan course codes to these.
 
+**Site check**: `python tools/site/check.py` (Dec 2026) runs `build.py --check` and then validates every page:
+- one title and one h1;
+- canonical equals the clean URL;
+- no duplicate titles;
+- internal links and sitemap entries resolve, and every indexable page is in the sitemap;
+- JSON-LD parses;
+- no copy implying PSU affiliation.
+
+Errors fail it. Meta-description length is only a warning; ~1.6K course pages run long. A major offered by several colleges gets the college in its title (`majors.py`), so Data Sciences' three pages don't share one.
+
+**Nightly SEO agent ("Steve")** runs outside this repo, in WSL Ubuntu `~/seo-agent`, at 2 AM from Windows Task Scheduler.
+- It opens at most one PR a night as `gradgps-seo-bot`, a Write collaborator who can't merge.
+- It may only change `website/` and `tools/site/`, on `seo/*` branches, with `check.py` as its test gate.
+- PR bodies carry no search numbers because the repo is public. The numbers go in its morning email.
+- Edit a page's generator in `tools/site/`, never the generated HTML.
+
 **Download CTA.** GradGPS is public on the App Store (app ID `6803643612`, since Sept 28 2026). Every
 "Get the app" CTA points at `/download`; `website/beta.html` is a noindex redirect stub kept so the old
 beta link still works. The Smart App Banner meta lives in `tools/site/partials/head-common.html`.

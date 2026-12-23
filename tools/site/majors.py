@@ -334,6 +334,11 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
     else:
         subject = f"{name} {deg}"
         title = f"{name} Suggested Academic Plan | Penn State {deg}"
+        college = college_of(program)
+        if college and slug != re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") and slug.endswith(
+                re.sub(r"[^a-z0-9]+", "-", college.lower()).strip("-")):
+            # Same major offered by several colleges (Data Sciences): titles must differ.
+            title = f"{name} ({college}) Suggested Academic Plan | Penn State {deg}"
         h1 = f"{esc(name)} at Penn State: suggested academic plan"
         crumbs = [(name, url)]
         kicker = f'<a href="/majors/">Majors</a> &rsaquo; {esc(program)}'
