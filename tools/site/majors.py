@@ -415,12 +415,72 @@ def options_page(base: dict, slug: str, options: list[tuple[str, str]]) -> str:
     return page(head, "page-major", main)
 
 
-def index_page(programs: list[dict]) -> str:
+# The hub answers the question students actually search ("suggested academic plan psu")
+# before the list: answer engines quote the first paragraph under each question, so each
+# one stands alone. Every number here is computed from the templates, never typed in.
+EXAMPLE_PROGRAM = "Mechanical Engineering, B.S. (Engineering)"
+
+
+def hub_faq(programs: list[dict], n_pages: int) -> list[tuple[str, str]]:
+    """(question, plain-text first paragraph). Rendered visibly and as FAQPage JSON-LD
+    from the same strings, so the markup always equals the visible text."""
+    bases = [p["tpl"] for p in programs]
+    sems = Counter(len(t["semesters"]) for t in bases)
+    eight = sems.get(8, 0)
+    credits = sorted(t["total_credits"] for t in bases)
+    gated = sum(1 for p in programs if ENTRANCE.get(p["tpl"]["program_name"]))
+    return [
+        ("What is a Penn State suggested academic plan?",
+         "A suggested academic plan is the semester-by-semester order of courses that Penn State's "
+         "Undergraduate Bulletin recommends for a major, arranged so prerequisites come first and each "
+         "semester's credit load stays balanced. It is a guide, not a contract: confirm your own plan "
+         "with your academic adviser."),
+        ("How long is a Penn State suggested academic plan?",
+         f"{eight} of the {len(bases)} University Park plans here run eight semesters (four years); "
+         f"the rest run {' or '.join(str(n) for n in sorted(k for k in sems if k != 8))} semesters. Totals range from {fmt_cr(credits[0])} to {fmt_cr(credits[-1])} "
+         f"credits, and the most common total is "
+         f"{fmt_cr(Counter(credits).most_common(1)[0][0])} credits."),
+        ("What is Entrance to Major at Penn State?",
+         "Entrance to Major is the set of courses, and sometimes a minimum grade or GPA, that the "
+         f"bulletin says you must complete before you can formally enter a major. {gated} of the "
+         f"{len(bases)} majors here list Entrance to Major courses; each major page lists them and "
+         "marks them inside the plan."),
+    ]
+
+
+def example_semester() -> str:
+    """One real semester from a real plan, so the hub shows what a plan looks like."""
+    tpl = next((load(f) for f in sorted(TEMPLATES.glob("*.json"))
+                if not load(f).get("subplan") and load(f)["program_name"] == EXAMPLE_PROGRAM), None)
+    if not tpl:
+        return ""
+    gate = gate_codes(ENTRANCE.get(tpl["program_name"]))
+    first = dict(tpl, semesters=tpl["semesters"][:1])
+    slug = slugify(short_name(EXAMPLE_PROGRAM))
+    return f"""      <p>For example, here is the first semester of the
+        <a href="/majors/{slug}">{esc(short_name(EXAMPLE_PROGRAM))} plan</a>:</p>
+      <p class="legend"><span class="gate-tag">Entrance</span> marks a course that counts toward the Entrance to Major requirements.</p>
+      {plan_html(first, gate)}"""
+
+
+def index_page(programs: list[dict], n_pages: int = 0) -> str:
     url = "https://gradgps.com/majors/"
     title = "Penn State Suggested Academic Plans: Every University Park Major"
     desc = ("Semester-by-semester suggested academic plans and Entrance to Major requirements for "
             f"{len(programs)} Penn State University Park majors, with course titles and credits.")
-    head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", url)])
+    faq = hub_faq(programs, n_pages)
+    faq_ld = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+            for q, a in faq
+        ],
+    }
+    head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", url)]) + f"""
+<script type="application/ld+json">
+{json.dumps(faq_ld, indent=2, ensure_ascii=False)}
+</script>"""
     items = []
     for p in sorted(programs, key=lambda p: p["program"].lower()):
         if p["options"]:
@@ -432,6 +492,11 @@ def index_page(programs: list[dict]) -> str:
         else:
             items.append(f'<li><a href="/majors/{p["slug"]}">{esc(p["program"])}</a> '
                          f'<span class="m-meta">{fmt_cr(p["tpl"]["total_credits"])} credits</span></li>')
+    (q1, a1), (q2, a2), (q3, a3) = faq
+    gen_eds = " &middot; ".join(
+        f'<a href="/courses/gen-ed-{slugify(name)}">{esc(name)}</a>'
+        for code, name in GEN_ED.items() if (SITE / "courses" / f"gen-ed-{slugify(name)}.html").exists()
+    )
     main = f"""  <div class="wrap page-head">
     <h1>Penn State majors, planned out.</h1>
     <p class="lede">
@@ -440,8 +505,51 @@ def index_page(programs: list[dict]) -> str:
     </p>
   </div>
 
-  <div class="wrap prose">
-    <ul class="major-list">{"".join(items)}</ul>
+  <div class="wrap faq-list">
+    <div class="faq-item">
+      <h2>{esc(q1)}</h2>
+      <p>{esc(a1)}</p>
+    </div>
+    <div class="faq-item">
+      <h2>{esc(q2)}</h2>
+      <p>{esc(a2)}</p>
+    </div>
+  </div>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2 id="all-majors">Find your major</h2>
+      <p class="section-lede">{len(programs)} University Park majors, {n_pages} plan pages counting each option. Pick yours for its full plan.</p>
+      <div class="prose">
+        <ul class="major-list">{"".join(items)}</ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>How do I read a suggested academic plan?</h2>
+      <p class="section-lede">Each major page lists every semester as a table of courses and credits, in the order the bulletin suggests.</p>
+      <div class="prose major-prose">
+      <ul>
+        <li><strong>Course codes</strong> link to a page with that course&rsquo;s prerequisites and the plans that schedule it.</li>
+        <li><strong>General Education</strong> rows are open slots: you choose a course with that gen-ed attribute. Browse them by category: {gen_eds}.</li>
+        <li><strong>A course with &ldquo;or&rdquo;</strong> means the plan accepts any one of those courses.</li>
+      </ul>
+{example_semester()}
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap faq-list">
+    <div class="faq-item">
+      <h2>{esc(q3)}</h2>
+      <p>{esc(a3)}</p>
+      <p class="source">Plans and Entrance to Major rules come from the
+        <a href="https://bulletins.psu.edu/undergraduate/">Penn State Undergraduate Bulletin</a>.
+        GradGPS is an independent student project and isn&rsquo;t affiliated with Penn State.
+        Requirements change, so confirm your plan with your adviser.</p>
+    </div>
   </div>
 
 {CTA}"""
@@ -522,7 +630,7 @@ def main() -> int:
 
     for slug, text in pages.items():
         write(OUT / f"{slug}.html", text)
-    write(OUT / "index.html", index_page(programs))
+    write(OUT / "index.html", index_page(programs, len(pages)))
     # Drop pages for programs no longer published.
     for old in OUT.glob("*.html"):
         if old.stem != "index" and old.stem not in pages:
