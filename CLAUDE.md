@@ -549,6 +549,30 @@ self-reported, the walkthrough), a "Planned" badge, and "Awaiting grades" on the
 self-reported walkthrough that is behind starts at the first new semester's card, pre-checked from
 the plan, instead of review. Tests: `tests/test_stale_transcript.py`.
 
+### Graduating on time, full-time (Dec 2026)
+`backend/graduation.py` (pure) + `_graduation_pass()` in `routers/timeline.py`, the last scheduling step on
+both paths, after pins. Nothing before it knew when senior spring is or that a student needs 12 credits.
+- **Target** = the plan's length in Fall/Spring terms (8; 10 for BAE/BArch, 9 for BLA) from the first one on
+  the transcript. Time off doesn't count. AP never counts; 24+ transfer credits move it up by whole years
+  (`estimated`). Rows saved before `test_credit` existed can't be told apart, so 24+ of those = no target.
+  No target either once it has passed, for two-year degrees, or for Professional Golf Management (an internship
+  every summer). **No target means no "late" warning**: a wrong one is worse than none.
+- **`fit()`** re-schedules only when the plan runs past the target or a semester is under 12, and keeps the
+  original unless a better one exists. Never breaks a prerequisite, the entrance hold, the 18 cap or a pin. A
+  student with no transcript and no pins/minors keeps PSU's plan. Finishing early is fine.
+- **Under 12 anyway** (not enough credits left): the semester carries `below_full_time`; the app shows a notice.
+- **Late**: `graduation.reason` (`chain` / `credits` / `credential` / `pinned`) and, if 1-3 summer classes (or
+  gen eds over two summers) would fix it, `graduation.summer`. Only offered, never scheduled. Accepting writes
+  ordinary `pinned_term: "SU 2027"` choices; `_apply_pins(summer_after=)` lets those sit before the first
+  planned term. We don't know summer offerings, so the pop-up says to check LionPATH.
+- **App**: `components/GraduationPrompt.tsx` (`useGraduationPrompt`, on Home and Timeline) opens as soon as a
+  rebuilt plan is late: Add summer classes / Undo move / Keep my plan. "Keep" is remembered per device until the
+  graduation date changes; the timeline's "See options" line reopens it. Not auto-shown on a stale transcript.
+- A 10-credit student-teaching course (AEE 495) reads as an internship; only one already in a summer floats.
+
+Checked with 2,480 synthetic students (310 templates x 8 states): no prerequisite broken, no class lost, no
+plan longer. Tests: `tests/test_graduation.py`.
+
 ### Manual class editing (transcript course CRUD)
 Students who registered classes in summer sometimes swap one before the term starts — not worth
 re-uploading a whole transcript. `POST`/`PATCH`/`DELETE /transcript/course` (in `routers/transcript.py`)

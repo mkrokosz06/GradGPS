@@ -219,10 +219,13 @@ export function CoursePickerModal({
           )}
 
           {searchable && (
-            <View style={{ marginBottom: 8 }}>
+            // The list is what gives up height when the card hits its maximum. The
+            // chip rows never do: a squeezed chip loses its label.
+            <View style={{ marginBottom: 8, flexShrink: 1 }}>
               {useChips && domains.length > 0 && (
                 <ScrollView
                   horizontal
+                  style={styles.chipRow}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingBottom: 8, gap: 6 }}
                 >
@@ -279,7 +282,7 @@ export function CoursePickerModal({
                 </Text>
               ) : (
                 <FlatList
-                  style={{ height: LIST_H }}
+                  style={{ height: LIST_H, flexGrow: 0, flexShrink: 1 }}
                   data={results}
                   keyExtractor={(o, i) => `${o.course_code}_${i}`}
                   keyboardShouldPersistTaps="handled"
@@ -319,6 +322,7 @@ export function CoursePickerModal({
           <Text style={styles.sectionLabel}>SEMESTER</Text>
           <ScrollView
             horizontal
+            style={styles.chipRow}
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 6, paddingBottom: 6 }}
           >
@@ -433,6 +437,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 12,
     paddingHorizontal: 12, backgroundColor: "#f8fafc",
   },
+  chipRow: { flexGrow: 0, flexShrink: 0 },
   chip: {
     paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999,
     borderWidth: 1, borderColor: "#e2e8f0", backgroundColor: "#f8fafc",

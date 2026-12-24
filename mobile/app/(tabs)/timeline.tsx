@@ -18,6 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { getTimeline, type TimelineCourse, type Semester, type TimelineData } from "../../services/timelineService";
 import { putChoice, deleteChoice, type ChoicePayload } from "../../services/userChoicesService";
 import { useInProgressEditor } from "../../components/InProgressEditor";
+import { FullTimeNotice, lateBy, useGraduationPrompt } from "../../components/GraduationPrompt";
 import { openFocusPicker } from "../../components/ApplicationFocusCard";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -598,6 +599,9 @@ function ContentPanel({
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1a3a6b" />
         }
       >
+        {isUpcoming && semester.below_full_time ? (
+          <FullTimeNotice credits={semester.credits} {...semester.below_full_time} />
+        ) : null}
         {semester.courses.length === 0 ? (
           <Text className="text-gray-300 text-center mt-6">No courses recorded</Text>
         ) : (
@@ -700,18 +704,23 @@ export default function TimelineScreen() {
   // Swap/drop for in-progress (registered) classes, straight from the cards.
   const { openMenu: openInProgressMenu, modal: inProgressModal } = useInProgressEditor(userId, fetchTimeline);
 
+  const { modal: graduationModal, noteMove, reopen: reopenGraduation } = useGraduationPrompt({
+    userId, timeline: data, blocked: !!editing || !!substituting || !!confirming, onChanged: fetchTimeline,
+  });
+
   // Class-selector mutations: write, then re-pull so the plan reflows. The modal
   // stays on-screen (no navigation), so useFocusEffect won't fire — refetch here.
   const applyChoice = useCallback(async (payload: ChoicePayload) => {
     if (!userId) return;
     setSaving(true);
+    if (editing) noteMove(editing.course, editing.term, payload);
     try {
       await putChoice(userId, payload);
       await fetchTimeline();
       setEditing(null);
     } catch { /* leave the modal open so the user can retry */ }
     finally { setSaving(false); }
-  }, [userId, fetchTimeline]);
+  }, [userId, fetchTimeline, editing, noteMove]);
 
   // "I already took a class that counts for this" — hand the requirement off to
   // the substitution picker. Closing the class selector first keeps one modal
@@ -789,6 +798,13 @@ export default function TimelineScreen() {
           <View className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <View className="h-full bg-navy rounded-full" style={{ width: `${creditPct}%` }} />
           </View>
+          {data.graduation?.on_time === false && (
+            <TouchableOpacity onPress={reopenGraduation} activeOpacity={0.7} hitSlop={{ top: 6, bottom: 6 }}>
+              <Text style={{ color: "#b45309", fontSize: 12, fontWeight: "600", marginTop: 8 }}>
+                Finishes {data.graduation.label}, {lateBy(data.graduation)}. See options ›
+              </Text>
+            </TouchableOpacity>
+          )}
           {data.self_reported && (
             <Text style={{ color: "#94a3b8", fontSize: 11, marginTop: 6 }}>
               Based on classes you entered (self-reported)
@@ -882,6 +898,7 @@ export default function TimelineScreen() {
         onClose={() => setConfirming(null)}
       />
       {inProgressModal}
+      {graduationModal}
     </SafeAreaView>
   );
 }

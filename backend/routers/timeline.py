@@ -27,6 +27,7 @@ from substitutions import get_substitutions
 import credential_choices
 from credentials_audit import audit_declared_credentials
 import entrance_to_major
+import graduation
 import course_prereqs
 from self_report import current_term as calendar_term_now
 
@@ -1536,7 +1537,8 @@ def _semester_credits(courses: list[dict]) -> float:
     return round(sum(float(c.get("credits_earned", 3) or 3) for c in courses), 1)
 
 
-def _apply_pins(future: list[dict], pins: dict[str, str]) -> list[dict]:
+def _apply_pins(future: list[dict], pins: dict[str, str],
+                summer_after: str | None = None) -> list[dict]:
     """Anchor pinned courses to their pinned terms, then re-pack around them.
 
     `future` is the emitted upcoming-semester list; `pins` maps slot_key → term.
@@ -1546,6 +1548,10 @@ def _apply_pins(future: list[dict], pins: dict[str, str]) -> list[dict]:
     term (`pin_moved`); a term pushed past the credit cap bumps its lowest-priority
     *unpinned* course forward.  Placement is best-effort — the audit stays the
     source of truth for what's required.
+
+    A summer pin is a class the student agreed to take over the summer to graduate
+    on time. It may sit before the first planned term, as long as that summer comes
+    after `summer_after`.
     """
     if not pins or not future:
         return future
@@ -1569,7 +1575,9 @@ def _apply_pins(future: list[dict], pins: dict[str, str]) -> list[dict]:
             sk = c.get("slot_key")
             target = _choice_for(pins, sk)
             if sk and target:
-                if _term_key(target) < _term_key(earliest):
+                summer_ok = (target.startswith("SU") and summer_after
+                             and _term_key(target) > _term_key(summer_after))
+                if _term_key(target) < _term_key(earliest) and not summer_ok:
                     target = earliest
                     c["pin_moved"] = True
                 c["pinned"] = True
@@ -1904,6 +1912,8 @@ def _mark_movable_terms(future: list[dict], done: set[str],
             c["movable_terms"] = [term]
             continue
         c["movable_terms"] = [t for t in options if t == term or _fits(t)]
+        if term not in options:      # a class the student added to a summer
+            c["movable_terms"] = sorted([term, *c["movable_terms"]], key=k)
 
 
 def _relieve_overload(future: list[dict]) -> list[dict]:
@@ -1929,6 +1939,140 @@ def _relieve_overload(future: list[dict]) -> list[dict]:
     for sem in future:
         sem["credits"] = _semester_credits(sem["courses"])
     return future
+
+
+def _graduation_pass(future: list[dict], transcript_courses: list[dict], base_term: str,
+                     template: dict | None, degree: str, done: set[str],
+                     tsem: dict[str, int] | None, gate: dict | None, locked,
+                     past_semesters: int, calendar_term: str,
+                     projected: bool) -> tuple[list[dict], dict | None]:
+    """Fit the plan to senior spring and a full-time load (graduation.py), and
+    build the response's `graduation` block. Returns the plan unchanged when it
+    already meets both."""
+    if not future:
+        return future, None
+    n = graduation.t_num
+    plan_start = min((s["term"] for s in future), key=_term_key)
+    # No transcript: count from the plan's own first term, not the default base.
+    base = base_term if _REAL_TERM.match(base_term) else _prev_term(plan_start)
+    enrolled = any(c.get("status") != "transfer" for c in transcript_courses)
+
+    seasons = [s.get("term_season") for s in (template or {}).get("semesters", [])]
+    plan_terms = sum(x != "SU" for x in seasons) or 8
+    # Two-year degrees, and Professional Golf Management (an internship every summer,
+    # which the re-pack can't reproduce): no date to hold the plan to.
+    no_target = degree in ("A.S.", "A.A.", "A.A.S.") or seasons.count("SU") > 1
+    target, estimated = (None, False) if no_target else (
+        graduation.target_term(transcript_courses, base, plan_terms,
+                               bool(seasons) and seasons[-1] == "SU"))
+
+    items, at = [], []
+    for s in future:
+        for c in s["courses"]:
+            items.append(c)
+            at.append(n(s["term"]))
+    needs = [list(cl) for cl in _requisite_needs(items, done, tsem)]
+
+    # Entrance to Major: a major-only course comes after every gate course still
+    # in the plan (what _hold_for_entrance arranged; kept true while re-scheduling).
+    gates: list[set[int]] = []
+    for g in (gate or {}).get("groups", []):
+        if g.get("status") in ("done", "in_progress"):
+            continue
+        wanted = {entrance_to_major._base(c) for c in g.get("options", [])}
+        hits = {i for i, c in enumerate(items) if wanted & entrance_to_major.slot_codes(c)}
+        if hits:
+            gates.append(hits)
+    regular = sorted({t for t in at if not graduation.is_summer(t)})
+    standing = (gate or {}).get("semester_standing") or 0
+    floor = {}
+    for i, c in enumerate(items):
+        if locked(c):
+            needs[i] += [(js, True) for js in gates if i not in js]
+            if standing > past_semesters + 1 and regular:
+                floor[i] = graduation.add_regular(regular[0], standing - past_semesters - 1)
+
+    under_way = n(calendar_term) if projected else None
+    # Only one the packer gave its own summer floats; a 10-credit student-teaching
+    # semester also reads as an internship and is an ordinary class here.
+    interns = [i for i, c in enumerate(items) if _is_internship(c) and not c.get("pinned")
+               and graduation.is_summer(at[i])]
+    fixed = {i: at[i] for i, c in enumerate(items)
+             if c.get("pinned") or at[i] == under_way
+             or (graduation.is_summer(at[i]) and i not in interns)}
+    first = graduation.next_regular(max(n(base), under_way or 0))
+    p = graduation.Problem(items, at, [float(c.get("credits_earned", 3) or 3) for c in items],
+                           needs, fixed, interns, floor, first, n(base))
+
+    # With nothing taken and nothing moved, the plan is PSU's own: leave it.
+    touched = enrolled or any(c.get("pinned") or c.get("credential") for c in items)
+    goal = n(target) if target else None
+    pos = graduation.fit(p, goal) if touched else dict(enumerate(at))
+
+    if any(pos[i] != at[i] for i in pos):
+        by_term: dict[int, list[dict]] = defaultdict(list)
+        for i in sorted(pos, key=lambda i: (at[i] != pos[i], i)):
+            by_term[pos[i]].append(items[i])
+        future = [{"term": graduation.t_str(t), "label": _term_label(graduation.t_str(t)),
+                   "status": "upcoming", "credits": _semester_credits(cs), "courses": cs}
+                  for t, cs in sorted(by_term.items())]
+        if gates:
+            opens = graduation.next_regular(max(min(pos[i] for i in g) for g in gates))
+            opens = max([opens, *floor.values()])
+            gate["major_courses_from"] = next(
+                (s["term"] for s in future
+                 if n(s["term"]) >= opens and not s["term"].startswith("SU")), None)
+
+    for s in future:
+        if s["term"].startswith("SU") or n(s["term"]) == under_way:
+            continue
+        if s["credits"] < graduation.FULL_TIME:
+            s["below_full_time"] = {"minimum": int(graduation.FULL_TIME),
+                                    "needed": round(graduation.FULL_TIME - s["credits"], 1)}
+
+    end = max(pos.values())
+    info: dict = {
+        "term": graduation.t_str(end), "label": _term_label(graduation.t_str(end)),
+        "target": target, "target_label": _term_label(target) if target else None,
+        "estimated": estimated,
+        "on_time": None if goal is None else end <= goal,
+    }
+    if goal is None or end <= goal or not touched:
+        return future, info
+
+    why = graduation.explain(p, goal, n(calendar_term))
+    names = [items[i].get("course_code", "") for i in why["items"]]
+    info["terms_late"] = len(graduation.regular_range(graduation.next_regular(goal), end))
+    info["reason"] = {"kind": why["kind"], "courses": names}
+    if why["kind"] == "chain":
+        info["reason"]["chains"] = [[items[i].get("course_code", "") for i in c] for c in why["chains"]]
+    if why["kind"] == "credential":
+        info["reason"]["courses"] = [items[why["items"][0]].get("credential_short")]
+    if why["kind"] == "pinned":
+        i = why["items"][0]
+        info["reason"]["pinned_label"] = _term_label(graduation.t_str(fixed[i]))
+        info["unpin"] = _choice_ref(items[i])
+    if why["summer"]:
+        s = why["summer"]
+        label = lambda t: _term_label(graduation.t_str(t))
+        info["summer"] = {
+            "label": " and ".join(label(t) for t in sorted(set(s["items"].values()))),
+            "graduates_label": label(s["graduates"]),
+            "with_internship": s["internship"],
+            "courses": [{**_choice_ref(items[i]), "term": graduation.t_str(t), "term_label": label(t)}
+                        for i, t in sorted(s["items"].items(), key=lambda x: (x[1], x[0]))],
+        }
+    return future, info
+
+
+def _choice_ref(c: dict) -> dict:
+    """What the app needs to save a class-selector decision for this slot."""
+    name = c.get("course_code") or ""
+    if c.get("is_pool") and c.get("slot_kind") == "gen_ed":
+        name = "a gen ed" if len(name) > 4 else f"a {name} gen ed"      # "GQ", "GHW"
+    return {"slot_key": c.get("slot_key"), "slot_kind": c.get("slot_kind"), "name": name,
+            "chosen_course": c.get("chosen_code"), "course_code": c.get("course_code"),
+            "course_title": c.get("course_title"), "is_pool": bool(c.get("is_pool"))}
 
 
 def _mark_projected_current(future: list[dict], calendar_term: str) -> None:
@@ -2219,7 +2363,7 @@ def get_timeline(user_id: str = Depends(get_user_id)):
         future = _relieve_overload(future)
     future = _chosen_first(future, done_codes, tsem)
 
-    future = _apply_pins(future, pins)
+    future = _apply_pins(future, pins, max(base_term, calendar_term, key=_term_key))
 
     # Where each course may be moved (the class selector's semester chips).
     gate_open = {entrance_to_major._base(c) for g in (gate or {}).get("groups", [])
@@ -2232,6 +2376,14 @@ def get_timeline(user_id: str = Depends(get_user_id)):
         return bool(codes) and all(entrance_to_major.is_major_locked(x, depts, gate_open)
                                    for x in codes)
 
+    # Senior spring and 12+ credits a semester, whatever the passes above did.
+    future, graduation_info = _graduation_pass(
+        future, transcript_courses, base_term, template,
+        requirement_rows[0].get("degree", "") if requirement_rows else "",
+        done_codes, tsem, gate, _locked,
+        sum(1 for t in sorted_terms if t.split()[0] in ("FA", "SP")),
+        calendar_term, bool(stale_term))
+
     _mark_movable_terms(future, done_codes, tsem, _locked,
                         (gate or {}).get("major_courses_from"))
     if stale_term:
@@ -2242,6 +2394,11 @@ def get_timeline(user_id: str = Depends(get_user_id)):
     # cross-program catalog so Home/Timeline show names next to the codes.
     _fill_future_titles(semesters)
     _label_focus_slots(semesters, user.get("focus"), has_focus_areas)
+    # The suggested summer classes, named as their cards now are.
+    named = {c.get("slot_key"): c for s in future for c in s["courses"] if c.get("slot_key")}
+    for ref in (graduation_info or {}).get("summer", {}).get("courses", []):
+        card = named.get(ref["slot_key"], {})
+        ref["course_title"] = card.get("course_title") or ref["course_title"]
 
     # ── 6. Summary ───────────────────────────────────────────────────────────
     transcript_credits = round(
@@ -2276,6 +2433,9 @@ def get_timeline(user_id: str = Depends(get_user_id)):
             "transcript_term": stale_term,
             "current_term":    calendar_term,
         }} if stale_term else {}),
+        # When the plan finishes against senior spring; if late, why and what summer
+        # classes would fix it. Older builds ignore it.
+        "graduation":          graduation_info,
         # Entrance to Major, each unmet group carrying the slot_key the checklist
         # writes a course pick / optional semester against. `None` for the 18
         # majors that publish no gate; an older build ignores the key.

@@ -167,6 +167,9 @@ def _make_entry(dept: str, number: str, attempted: float, earned: float,
         # course number. Captured here because norm_code strips the W.
         "is_writing":     bool(re.search(r"[WMXY]$", number.strip().upper())),
         "is_honors":      is_honors_code(raw_code),
+        # AP / test credit, as opposed to classes taken at another college: only the
+        # latter says anything about what year a student is in (graduation.py).
+        "test_credit":    False,
     }
 
 
@@ -277,6 +280,7 @@ def parse_transcript(pdf_bytes: bytes, *, pages_text: list[str] | None = None) -
                 term=current_term, title=tc.group("title"),
             )
             if entry is not None:
+                entry["test_credit"] = True
                 _accumulate(courses, seen, entry)
 
     return courses
@@ -362,6 +366,7 @@ def parse_official_transcript(pdf_bytes: bytes) -> list[dict]:
                             term=current_term, title=tc.group("title"),
                         )
                         if entry is not None:
+                            entry["test_credit"] = True
                             _accumulate(courses, seen, entry)
 
     return courses

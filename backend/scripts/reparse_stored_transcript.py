@@ -62,6 +62,7 @@ def main(user_id: str):
                 "status":         c.get("status", "done"),
                 "is_writing":     bool(c.get("is_writing")),
                 "is_honors":      bool(c.get("is_honors")),
+                "test_credit":    bool(c.get("test_credit")),
                 "raw_code":       c.get("raw_code") or c["course_code"],
             })
     print(f"Replaced {len(existing)} stored rows with {len(courses)} re-parsed rows.")

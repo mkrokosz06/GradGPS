@@ -17,6 +17,7 @@ import { getAudit, type AuditSummary } from "../../services/auditService";
 import { getTimeline, type TimelineData, type TimelineCourse, type Semester, type TranscriptStale } from "../../services/timelineService";
 import { putChoice, deleteChoice, type ChoicePayload } from "../../services/userChoicesService";
 import { useInProgressEditor } from "../../components/InProgressEditor";
+import { FullTimeNotice, useGraduationPrompt } from "../../components/GraduationPrompt";
 import { openFocusPicker } from "../../components/ApplicationFocusCard";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -438,6 +439,12 @@ function RegistrationSection({
         </Text>
       </View>
 
+      {semester.below_full_time ? (
+        <View style={{ paddingHorizontal: 18 }}>
+          <FullTimeNotice credits={semester.credits} {...semester.below_full_time} />
+        </View>
+      ) : null}
+
       {/* Divider */}
       <View style={{ height: 1, backgroundColor: "#f1f5f9", marginBottom: 4 }} />
 
@@ -523,18 +530,23 @@ export default function HomeScreen() {
   // Swap/drop for in-progress (registered) classes, straight from the cards.
   const { openMenu: openInProgressMenu, modal: inProgressModal } = useInProgressEditor(userId, fetchData);
 
+  const { modal: graduationModal, noteMove } = useGraduationPrompt({
+    userId, timeline, blocked: !!editing || !!substituting, onChanged: fetchData,
+  });
+
   // Class-selector mutations: write, re-pull so the plan reflows (the modal
   // stays on-screen, so useFocusEffect won't refire — refetch explicitly).
   const applyChoice = useCallback(async (payload: ChoicePayload) => {
     if (!userId) return;
     setSaving(true);
+    if (editing) noteMove(editing.course, editing.term, payload);
     try {
       await putChoice(userId, payload);
       await fetchData();
       setEditing(null);
     } catch { /* keep modal open on failure */ }
     finally { setSaving(false); }
-  }, [userId, fetchData]);
+  }, [userId, fetchData, editing, noteMove]);
 
   // "I already took a class that counts for this" — swap the class selector for
   // the substitution picker (one modal on screen at a time).
@@ -653,6 +665,7 @@ export default function HomeScreen() {
         onClose={() => setEditing(null)}
       />
       {inProgressModal}
+      {graduationModal}
     </SafeAreaView>
   );
 }

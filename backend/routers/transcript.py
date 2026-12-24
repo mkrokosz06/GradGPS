@@ -387,6 +387,7 @@ async def upload_transcript(
                 "status":         c.get("status", "done"),
                 "is_writing":     bool(c.get("is_writing")),
                 "is_honors":      bool(c.get("is_honors")),
+                "test_credit":    bool(c.get("test_credit")),
                 "raw_code":       c.get("raw_code") or c["course_code"],
             }
             batch.put_item(Item=item)

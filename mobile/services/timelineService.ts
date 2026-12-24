@@ -62,6 +62,43 @@ export type Semester = {
   awaiting_grades?: boolean;
   /** "current" from the plan, not the student's real classes (stale transcript). */
   projected?: boolean;
+  /** Under 12 credits. The plan couldn't fill it, so the student is told. */
+  below_full_time?: { minimum: number; needed: number };
+};
+
+/** A plan slot, with what saving a semester for it needs. */
+export type SlotRef = {
+  slot_key:      string;
+  slot_kind:     SlotKind;
+  /** How to name it in a sentence: "ETI 302", "a gen ed". */
+  name:          string;
+  chosen_course: string | null;
+  course_code:   string;
+  course_title:  string;
+  is_pool:       boolean;
+  term?:         string;   // summer suggestions only
+  term_label?:   string;
+};
+
+/** When the plan finishes against senior spring. */
+export type Graduation = {
+  term:         string;
+  label:        string;
+  /** `null` when we can't tell the student's class year; never "late" then. */
+  target:       string | null;
+  target_label: string | null;
+  /** Class year estimated from transfer credits. */
+  estimated:    boolean;
+  on_time:      boolean | null;
+  // Only when late:
+  terms_late?:  number;
+  reason?:      { kind: "chain" | "credits" | "credential" | "pinned"; courses: string[];
+                  /** Every run of classes too long for the time left. */
+                  chains?: string[][]; pinned_label?: string };
+  /** Summer classes that would bring the plan back on time. */
+  summer?:      { label: string; graduates_label: string; with_internship: boolean; courses: SlotRef[] };
+  /** The class whose chosen semester causes the delay. */
+  unpin?:       SlotRef;
 };
 
 /** Set when the newest transcript term is behind today's term. */
@@ -120,6 +157,8 @@ export type TimelineData = {
   self_reported?:     boolean;
   /** Absent when the transcript is up to date (and on older backends). */
   transcript_stale?:  TranscriptStale;
+  /** Absent on older backends. */
+  graduation?:        Graduation | null;
   /** `null` for the majors that publish no gate, and absent on older backends. */
   entrance_to_major?: EntranceToMajor | null;
 };
