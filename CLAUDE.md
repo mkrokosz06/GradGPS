@@ -1181,6 +1181,12 @@ with that attribute) and the `<!-- courses -->` sitemap block. **No PSU course d
 
 Errors fail it. Meta-description length is only a warning; ~1.6K course pages run long. A major offered by several colleges gets the college in its title (`majors.py`), so Data Sciences' three pages don't share one.
 
+**Bing / IndexNow** (Dec 2026): Bing Webmaster Tools is set up (imported from Search Console, sitemap submitted).
+ChatGPT search draws on Bing's index. After each push, `deploy-website.yml` runs `tools/site/indexnow.py <before> <after>`,
+which submits the changed pages' canonical URLs to IndexNow and skips noindex pages. Deleted pages go by their clean URL.
+The key file is `website/<KEY>.txt` and must stay published. A failed ping never fails the deploy. `--dry-run` lists
+the URLs without sending them.
+
 **Nightly SEO agent ("Steve")** runs outside this repo, in WSL Ubuntu `~/seo-agent`, at 2 AM from Windows Task Scheduler.
 - It opens at most one PR a night as `gradgps-seo-bot`, a Write collaborator who can't merge.
 - It may only change `website/` and `tools/site/`, on `seo/*` branches, with `check.py` as its test gate.
