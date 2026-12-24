@@ -69,7 +69,8 @@ def submit(batch):
                        "keyLocation": f"https://{HOST}/{KEY}.txt",
                        "urlList": batch}).encode()
     req = urllib.request.Request(ENDPOINT, data=body, method="POST",
-                                 headers={"Content-Type": "application/json; charset=utf-8"})
+                                 headers={"Content-Type": "application/json; charset=utf-8",
+                                          "User-Agent": "gradgps-site-deploy/1.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.status
 
