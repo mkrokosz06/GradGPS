@@ -311,6 +311,46 @@ def snippet(tpl: dict, spec: dict | None, subject: str) -> str:
             f"{fmt_cr(tpl['total_credits'])} credits{start}.{tail}")
 
 
+_PUBLISHED: set[str] | None = None
+
+
+def subject_lists_section(tpl: dict) -> str:
+    """Links to the /courses/<subject> lists for the subjects this plan names most,
+    counted from the plan itself (distinct courses with a page)."""
+    global _PUBLISHED
+    if _PUBLISHED is None:
+        _PUBLISHED = course_page_codes()
+    seen: set[str] = set()
+    for sem in tpl["semesters"]:
+        for slot in sem["slots"]:
+            if slot["type"] not in ("course", "choose_one"):
+                continue
+            for c in ([slot["code"]] if slot["type"] == "course" else slot.get("codes") or []):
+                k = canon(c)
+                if k and k in _PUBLISHED:
+                    seen.add(k)
+    counts: dict[str, int] = {}
+    for k in seen:
+        d = k.rsplit(" ", 1)[0]
+        counts[d] = counts.get(d, 0) + 1
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+    if not top:
+        return ""
+    items = "".join(
+        f'<li><a href="/courses/{slugify(d)}">{esc(d)} courses at Penn State</a> '
+        f'<span class="m-meta">{n} named in this plan</span></li>'
+        for d, n in top
+    )
+    return f"""  <section class="block">
+    <div class="wrap prose">
+      <h2>Which subjects does this plan use most?</h2>
+      <p>The plan draws most on these subjects. Each list shows every course in that subject that a University Park plan names, with credits and the majors that take it.</p>
+      <ul class="major-list">{items}</ul>
+    </div>
+  </section>
+"""
+
+
 def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> str:
     """One plan page. `parent` = (overview slug, option name) for an option's plan."""
     program = tpl["program_name"]
@@ -375,6 +415,7 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
     </div>
   </section>
 
+{subject_lists_section(tpl)}
 {CTA}"""
     return page(head, "page-major", main)
 

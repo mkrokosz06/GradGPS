@@ -303,7 +303,7 @@ def course_page(code: str, published: set[str], places: list[dict], gate_list: l
 
 
 def list_page(slug: str, title: str, h1: str, lede: str, desc: str, crumbs: list[tuple[str, str]],
-              codes: list[str], published: set[str]) -> str:
+              codes: list[str], published: set[str], extra: str = "") -> str:
     url = f"https://gradgps.com/courses/{slug}" if slug else "https://gradgps.com/courses/"
     head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", "https://gradgps.com/courses/")] + crumbs)
     items = "".join(
@@ -320,9 +320,36 @@ def list_page(slug: str, title: str, h1: str, lede: str, desc: str, crumbs: list
   <div class="wrap prose">
     <ul class="major-list course-list">{items}</ul>
   </div>
-
+{extra}
 {M.CTA}"""
     return M.page(head, "page-majors", main)
+
+
+def subject_majors(codes: list[str], where: dict[str, list[dict]]) -> list[tuple[str, str, int]]:
+    """(plan slug, plan name, how many of `codes` the plan names), most first."""
+    n: dict[str, int] = defaultdict(int)
+    names: dict[str, str] = {}
+    for c in codes:
+        for p in where.get(c, []):
+            n[p["slug"]] += 1
+            names[p["slug"]] = p["name"]
+    return [(s, names[s], k) for s, k in sorted(n.items(), key=lambda kv: (-kv[1], names[kv[0]]))]
+
+
+def subject_majors_section(d: str, ranked: list[tuple[str, str, int]]) -> str:
+    if not ranked:
+        return ""
+    items = "".join(
+        f'<li><a href="/majors/{s}">{esc(name)}</a> <span class="m-meta">{k} {esc(d)} course{"" if k == 1 else "s"}</span></li>'
+        for s, name, k in ranked[:10]
+    )
+    return f"""
+  <div class="wrap prose">
+    <h2>Which majors take the most {esc(d)} courses?</h2>
+    <p>Counted from each University Park suggested academic plan. Open a major to see the semester each course falls in.</p>
+    <ul class="major-list">{items}</ul>
+  </div>
+"""
 
 
 def index_page(depts: dict[str, list[str]]) -> str:
@@ -373,12 +400,27 @@ def main() -> int:
         slug = M.slugify(d)
         if slug in pages:
             raise SystemExit(f"department slug collides with a course page: {slug}")
+        ranked = subject_majors(codes, where)
+        n = len(codes)
+        lede = (f"{n} {esc(d)} course{'' if n == 1 else 's'} appear{'s' if n == 1 else ''} in University Park "
+                f"suggested academic plans or Entrance to Major requirements.")
+        if ranked:
+            top = []
+            for _, name, _ in ranked:
+                base = M.short_name(name.rsplit(", ", 1)[0] if name.endswith(" Option") else name)
+                if esc(base) not in top:
+                    top.append(esc(base))
+                if len(top) == 3:
+                    break
+            lede += (" The major that names the most is " + top[0] + "." if len(top) == 1 else
+                     " The majors whose plans name the most are " + ", ".join(top[:-1]) + " and " + top[-1] + ".")
+        lede += " Open a course to see which majors take it and when."
         pages[slug] = list_page(
             slug, f"{d} Courses at Penn State: Majors, Prerequisites | GradGPS",
-            f"{esc(d)} courses at Penn State",
-            f"The {esc(d)} courses that University Park suggested academic plans name. Open one to see which majors take it and when.",
+            f"{esc(d)} courses at Penn State", lede,
             f"{len(codes)} Penn State {d} courses with credits, the majors whose suggested plans include each, and prerequisites.",
             [(d, f"https://gradgps.com/courses/{slug}")], codes, published,
+            extra=subject_majors_section(d, ranked),
         )
 
     for cat, s in GEN_ED_SLUG.items():
