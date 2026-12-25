@@ -582,6 +582,8 @@ def index_page(programs: list[dict], n_pages: int = 0) -> str:
         <li><strong>General Education</strong> rows are open slots: you choose a course with that gen-ed attribute. Browse them by category: {gen_eds}.</li>
         <li><strong>A course with &ldquo;or&rdquo;</strong> means the plan accepts any one of those courses.</li>
       </ul>
+      <p>Want the plan rebuilt around the classes you&rsquo;ve already taken? The
+        <a href="/four-year-plan">GradGPS 4-year plan generator</a> starts from the same suggested plan.</p>
 {example_semester()}
       </div>
     </div>
