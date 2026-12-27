@@ -1,0 +1,40 @@
+# GradGPS
+
+> GradGPS is a free iPhone app for Penn State University Park undergraduates. It reads your Penn State unofficial transcript (or lets you enter your classes without one), runs a degree audit against your major's requirements, and builds a semester-by-semester plan to graduation from Penn State's suggested academic plans. It also tracks Entrance to Major, General Education, minors and certificates.
+
+GradGPS is an independent student project. It is not affiliated with or endorsed by Penn State. Every plan is a guide: students should confirm it with their academic adviser. The app is iOS only and free on the App Store. It does not register you for classes and it only supports Penn State.
+
+The site publishes the data the app plans from: a page for every University Park major's suggested academic plan, and a page for every course that appears in those plans (credits, prerequisites, General Education attributes, and which majors take it in which semester). Course descriptions are not reproduced; each course page links to the Penn State bulletin.
+
+## Start here
+
+- [Penn State 4-year plan generator](https://gradgps.com/four-year-plan): how GradGPS turns your major's suggested academic plan and your transcript into a four-year, semester-by-semester plan.
+- [How GradGPS works](https://gradgps.com/how-it-works): transcript to degree audit to graduation plan, step by step.
+- [Download GradGPS for iPhone](https://gradgps.com/download): the free App Store app, what it does and what it doesn't.
+- [FAQ](https://gradgps.com/faq): cost, Penn State affiliation, supported majors, what happens to your transcript, and whether it replaces your adviser.
+
+## Majors
+
+- [Penn State suggested academic plans, every University Park major](https://gradgps.com/majors/): index of semester-by-semester plans and Entrance to Major requirements for 180 majors, with course titles and credits. Each major has its own page at https://gradgps.com/majors/<major>.
+
+## Courses
+
+- [Penn State courses in University Park major plans](https://gradgps.com/courses/): index of 2,293 courses, by subject. Each course has a page at https://gradgps.com/courses/<subject>-<number> and each subject at https://gradgps.com/courses/<subject>.
+
+## General Education course lists
+
+- [Arts (GA)](https://gradgps.com/courses/gen-ed-arts)
+- [Health and Wellness (GHW)](https://gradgps.com/courses/gen-ed-health-and-wellness)
+- [Humanities (GH)](https://gradgps.com/courses/gen-ed-humanities)
+- [International Cultures (IL)](https://gradgps.com/courses/gen-ed-international-cultures)
+- [Natural Sciences (GN)](https://gradgps.com/courses/gen-ed-natural-sciences)
+- [Quantification (GQ)](https://gradgps.com/courses/gen-ed-quantification)
+- [Social and Behavioral Sciences (GS)](https://gradgps.com/courses/gen-ed-social-and-behavioral-sciences)
+- [United States Cultures (US)](https://gradgps.com/courses/gen-ed-united-states-cultures)
+
+## Optional
+
+- [About GradGPS](https://gradgps.com/about): who built it and why.
+- [Support](https://gradgps.com/support): report a wrong requirement or a transcript that won't parse.
+- [Privacy policy](https://gradgps.com/privacy)
+- [Terms of use](https://gradgps.com/terms)
