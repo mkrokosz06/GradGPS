@@ -307,7 +307,7 @@ def snippet(tpl: dict, spec: dict | None, subject: str) -> str:
     start = f" starting with {' and '.join(first)}" if first else ""
     ent = entrance_summary(spec)
     tail = f" Entrance to Major: {ent}." if ent else " Plus the Entrance to Major requirements."
-    return (f"{subject} at Penn State, semester by semester: "
+    return (f"Penn State's suggested plan for {subject}: "
             f"{fmt_cr(tpl['total_credits'])} credits{start}.{tail}")
 
 
@@ -363,22 +363,25 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
     total = fmt_cr(tpl["total_credits"])
     n_sem = len(tpl["semesters"])
     yrs = years_label(tpl)
+    # Titles use the searcher's words ("4 year plan", "course plan"); the description keeps
+    # "suggested academic plan", Penn State's own name for it.
+    plan_label = f"{yrs[0].upper()}{yrs[1:].replace('year', 'Year')} Course Plan"
 
     if parent:
         parent_slug, option = parent
         subject = f"{name} {deg}, {option} Option"
-        title = f"{name} ({option} Option) Suggested Academic Plan | Penn State"
+        title = f"{name} ({option} Option) {plan_label} | Penn State"
         h1 = f"{esc(name)}, {esc(option)} Option: suggested academic plan"
         crumbs = [(name, f"https://gradgps.com/majors/{parent_slug}"), (option, url)]
         kicker = f'<a href="/majors/">Majors</a> &rsaquo; <a href="/majors/{parent_slug}">{esc(program)}</a> &rsaquo; {esc(option)} Option'
     else:
         subject = f"{name} {deg}"
-        title = f"{name} Suggested Academic Plan | Penn State {deg}"
+        title = f"{name} {plan_label} | Penn State {deg}"
         college = college_of(program)
         if college and slug != re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") and slug.endswith(
                 re.sub(r"[^a-z0-9]+", "-", college.lower()).strip("-")):
             # Same major offered by several colleges (Data Sciences): titles must differ.
-            title = f"{name} ({college}) Suggested Academic Plan | Penn State {deg}"
+            title = f"{name} ({college}) {plan_label} | Penn State {deg}"
         h1 = f"{esc(name)} at Penn State: suggested academic plan"
         crumbs = [(name, url)]
         kicker = f'<a href="/majors/">Majors</a> &rsaquo; {esc(program)}'
