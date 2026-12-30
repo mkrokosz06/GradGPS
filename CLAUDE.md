@@ -282,11 +282,13 @@ check over 320 majors × 3 synthetic students found 98 violations for an on-trac
 one with gaps; after the fix, **0** real ones remain. The only hits the checker still reports are
 "or concurrent" wording that the runtime parser reads more accurately than the checker does.
 
-- **Data**: `scripts/bulletin_prereqs.json` (3,751 courses) — written by `scrape_bulletin_courses.py`
+- **Data**: `scripts/bulletin_prereqs.json` (~3,720 courses), written by `scrape_bulletin_courses.py`
   alongside `bulletin_courses.json`, parsed by `course_prereqs.parse()`. `pre` clauses must be done in
-  an earlier term, `co` clauses by the same term. The parse only ever *weakens*: a clause with an
-  escape hatch (placement, permission, "or equivalent", standing) is dropped, and `A or (B and C)`
-  flattens to "any of A, B, C". Missing file = no constraints = old behaviour.
+  an earlier term, `co` clauses by the same term. A clause with an escape hatch (placement, permission,
+  "or equivalent", standing, "or 6 credits of philosophy") is dropped. `A or (B and C)` is stored exactly,
+  as the clauses `[A, B]` and `[A, C]` (Dec 30 2026; it used to flatten to "any of A, B, C");
+  `course_prereqs.readable()` folds them back for the website. "Recommended Preparations" is ignored
+  (the plural heading used to leak in: BIOL 230W listed CHEM 110). Missing file = no constraints = old behaviour.
 - **`_pack_ordered()`** replaces `_slice_even()` in the SAP rebalance and the Layer 1 packer (and *is*
   `_slice_even` when no requisites apply). A critical-path bound starts a chain early enough to
   finish on time (a course with N courses still to follow must be done N terms before the end), and
@@ -1208,7 +1210,8 @@ Errors fail it. Meta-description length is only a warning; ~1.6K course pages ru
 **Bing / IndexNow** (Dec 2026): Bing Webmaster Tools is set up (imported from Search Console, sitemap submitted).
 ChatGPT search draws on Bing's index. After each push, `deploy-website.yml` runs `tools/site/indexnow.py <before> <after>`,
 which submits the changed pages' canonical URLs to IndexNow and skips noindex pages. Deleted pages go by their clean URL.
-The key file is `website/<KEY>.txt` and must stay published. A failed ping never fails the deploy. `--dry-run` lists
+It compares against the last *successful* deploy, not the push, because two merges landing together cancel the
+first deploy and its pages were never pinged. The key file is `website/<KEY>.txt` and must stay published. A failed ping never fails the deploy. `--dry-run` lists
 the URLs without sending them.
 
 **Nightly SEO agent ("Steve")** runs outside this repo, in WSL Ubuntu `~/seo-agent`, at 2 AM from Windows Task Scheduler.

@@ -73,11 +73,54 @@ def test_parse_glued_concurrent_heading():
     assert got == {"pre": [["ARCH 132"], ["AE 210"]], "co": [["ARCH 231"], ["AE 421"]]}
 
 
-def test_parse_grouped_alternatives_and_flattened_branch():
+def test_parse_branch_of_two_courses_needs_both():
     got = course_prereqs.parse([
         "Enforced Prerequisite at Enrollment: ( ECON\xa0102 or ECON\xa0104 ) and "
         "ACCTG\xa0211 or ( ACCTG\xa0201 and ACCTG\xa0202 )"])
-    assert got["pre"] == [["ECON 102", "ECON 104"], ["ACCTG 211", "ACCTG 201", "ACCTG 202"]]
+    # "A or (B and C)" is exactly (A or B) and (A or C): ACCTG 201 alone still owes 202.
+    assert got["pre"] == [["ECON 102", "ECON 104"],
+                          ["ACCTG 211", "ACCTG 201"], ["ACCTG 211", "ACCTG 202"]]
+    assert course_prereqs.readable(got["pre"]) == [
+        [["ECON 102"], ["ECON 104"]], [["ACCTG 211"], ["ACCTG 201", "ACCTG 202"]]]
+
+
+def test_parse_two_pairs():
+    got = course_prereqs.parse([
+        "Enforced Prerequisite at Enrollment: ( MICRB\xa0106 and MICRB\xa0107 ) or "
+        "( MICRB\xa0201 and MICRB\xa0202 )"])
+    for have, ok in (({"MICRB 106", "MICRB 107"}, True), ({"MICRB 201", "MICRB 202"}, True),
+                     ({"MICRB 106", "MICRB 202"}, False), ({"MICRB 106"}, False)):
+        assert all(have & set(c) for c in got["pre"]) == ok, have
+
+
+def test_parse_recommended_preparations_is_not_a_prerequisite():
+    # BIOL 230W: the plural heading used to fold CHEM 110 into the alternatives.
+    got = course_prereqs.parse([
+        "Enforced Prerequisite at Enrollment: BIOL\xa0110 or BIOL 110H "
+        "Recommended preparations: CHEM\xa0110"])
+    assert got == {"pre": [["BIOL 110"]]}
+
+
+def test_parse_and_without_a_space_before_the_bracket():
+    got = course_prereqs.parse([
+        "Enforced Prerequisite at Enrollment: MATH\xa0220 and( CMPSC\xa0121 or CMPSC\xa0131 )"])
+    assert got["pre"] == [["MATH 220"], ["CMPSC 121", "CMPSC 131"]]
+
+
+def test_parse_semicolon_or_is_or():
+    assert course_prereqs.parse(["Prerequisites: FR 331 ; or FR 332 ; or FR 332H"]) == {
+        "pre": [["FR 331", "FR 332"]]}
+
+
+def test_parse_spacing_and_leading_zeros_inside_codes():
+    assert course_prereqs.parse(["Prerequisite: BME\xa0 201 and IT   002"]) == {
+        "pre": [["BME 201"], ["IT 2"]]}
+
+
+def test_parse_alternative_that_is_not_a_course_drops_the_clause():
+    got = course_prereqs.parse([
+        "Enforced Prerequisite at Enrollment: HDFS 129 and ( HDFS 312W or 6 credits in ANTH )"])
+    assert got["pre"] == [["HDFS 129"]]
 
 
 def test_parse_dangling_or_joins_concurrent_segment():
@@ -86,7 +129,7 @@ def test_parse_dangling_or_joins_concurrent_segment():
         "Enforced Prerequisite at Enrollment: MATH\xa0230 or Concurrent: MATH\xa0232 or "
         "( MATH\xa0231 and RM\xa0214 )"])
     assert "pre" not in got
-    assert got["co"] == [["MATH 230", "MATH 232", "MATH 231", "RM 214"]]
+    assert got["co"] == [["MATH 230", "MATH 232", "MATH 231"], ["MATH 230", "MATH 232", "RM 214"]]
 
 
 def test_parse_drops_escape_hatches_and_recommendations():

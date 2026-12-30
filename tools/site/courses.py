@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import quote
@@ -33,6 +34,9 @@ import majors as M
 
 OUT = M.SITE / "courses"
 esc = M.esc
+
+sys.path.append(str(M.BACKEND))
+from course_prereqs import readable  # noqa: E402
 
 PREREQS = M.load(M.BACKEND / "scripts" / "bulletin_prereqs.json")
 GEN_ED_RAW = M.load(M.BACKEND / "scripts" / "gen_ed_courses.json")
@@ -327,15 +331,25 @@ def course_page(code: str, published: set[str], places: list[dict], gate_list: l
     pre, co = prereq_clauses(code), prereq_clauses(code, "co")
     if pre or co:
         lines = []
-        for clause in pre:
-            lines.append("<li>" + M.OR.join(link_titled(c, published) for c in clause) + "</li>")
-        for clause in co:
-            lines.append("<li>" + M.OR.join(link_titled(c, published) for c in clause)
+        def one(rule: list[list[str]]) -> str:
+            # A branch of several courses ("ACCTG 201 and ACCTG 202") needs all of them.
+            return M.OR.join(
+                link_titled(b[0], published) if len(b) == 1
+                else "both " * (len(b) == 2) + "all of " * (len(b) > 2)
+                     + " and ".join(link_titled(c, published) for c in b)
+                for b in rule)
+
+        for rule in readable(pre):
+            lines.append("<li>" + one(rule) + "</li>")
+        for rule in readable(co):
+            lines.append("<li>" + one(rule)
                          + ' <span class="m-meta">(can be taken at the same time)</span></li>')
         body = (f'<ul class="req-list">{"".join(lines)}</ul>'
                 f'<p>Some prerequisites can also be met by placement, permission or class standing, and those aren&rsquo;t listed here. '
                 f'<a href="{bulletin_url(code)}">Check the bulletin</a> for the full rule.</p>')
-        parts.append(section("Before you take it", "Each line is one requirement; any course on the line meets it.", body))
+        parts.append(section("Before you take it", "Each line is one requirement; any "
+                             + ("option" if any(len(b) > 1 for r in readable(pre) + readable(co) for b in r) else "course")
+                             + " on the line meets it.", body))
 
     if unlocks:
         items = "".join(f"<li>{link_titled(c, published)}</li>"
