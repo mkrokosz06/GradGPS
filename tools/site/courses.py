@@ -486,6 +486,24 @@ def gen_ed_page(cat: str, s: str, codes: list[str], published: set[str], where: 
     return M.page(head, "page-majors", main)
 
 
+# Plan codes the bulletin's course list has under another number: the title comes from there.
+RENUMBERED = {"LA 283": "LA 83"}
+
+
+def required_counts() -> tuple[Counter, dict[str, float]]:
+    """(course -> plan pages that require it by name, course -> credits the plan gives it).
+    Counts every code a plan names, including the few with no course page (LA 283)."""
+    req: Counter = Counter()
+    plan_cr: dict[str, float] = {}
+    for _, _, tpl in plan_pages():
+        named = {M.canon(s["code"]) or s["code"]: s.get("credits")
+                 for sem in tpl["semesters"] for s in sem["slots"] if s["type"] == "course"}
+        req.update(named.keys())
+        for c, cr in named.items():
+            plan_cr.setdefault(c, cr)
+    return req, plan_cr
+
+
 def index_page(depts: dict[str, list[str]]) -> str:
     url = "https://gradgps.com/courses/"
     n = sum(len(v) for v in depts.values())
@@ -496,12 +514,26 @@ def index_page(depts: dict[str, list[str]]) -> str:
     # The hub answers "penn state course list" first: what this list is (and isn't), the
     # courses the most plans name, then the browse lists. Every number is computed.
     published = {c for v in depts.values() for c in v}
-    where = placements(published)
     # Count only plans that require the course by name: a "pick one of" slot (first-year writing,
     # speech) would otherwise rank every alternative, honors sections included.
-    req = {c: sum(1 for p in where.get(c, []) if not p["alternatives"]) for c in published}
-    top = [c for c in sorted(published, key=lambda c: (-req[c], dept_of(c), course_num(c)))[:12] if req[c]]
-    named = [f"{c} ({M.COURSES[c]['title']})" for c in top[:3]]
+    req, plan_cr = required_counts()
+    top = sorted(req, key=lambda c: (-req[c], dept_of(c), course_num(c)))[:12]
+
+    def top_title(c: str) -> str:
+        return M.title_of(c) or M.title_of(RENUMBERED.get(c, c)) or ""
+
+    def top_credits(c: str) -> str:
+        if c in M.COURSES:
+            return credits_label(c)
+        cr = plan_cr.get(c)
+        return f"{M.fmt_cr(cr)} credit{'' if cr == 1 else 's'}" if cr else ""
+
+    def top_cell(c: str) -> str:
+        if c in published:
+            return link_titled(c, published)
+        return f'<span class="c-code">{esc(c)}</span> <span class="c-title">{esc(top_title(c))}</span>'
+
+    named = [f"{c} ({top_title(c)})" if top_title(c) else c for c in top[:3]]
     faq = [
         ("Is this the complete Penn State course catalog?",
          f"No. It lists the {n:,} courses that University Park suggested academic plans or Entrance to Major "
@@ -539,7 +571,7 @@ def index_page(depts: dict[str, list[str]]) -> str:
         for d, v in sorted(depts.items())
     )
     rows = "".join(
-        f'<tr><td>{link_titled(c, published)}</td><td class="cr">{esc(credits_label(c))}</td>'
+        f'<tr><td>{top_cell(c)}</td><td class="cr">{esc(top_credits(c))}</td>'
         f'<td class="cr">{req[c]}</td></tr>' for c in top
     )
     top_html = f"""
