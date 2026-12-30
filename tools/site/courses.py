@@ -181,16 +181,17 @@ def leads_to(published: set[str]) -> dict[str, set[str]]:
 
 
 def prereq_phrase(code: str, key: str = "pre", max_clauses: int = 4, max_opts: int = 3) -> str:
-    """Plain-text summary of the listed prerequisite clauses, e.g. "EE 210 or EE 315; and MATH 230"."""
-    clauses = prereq_clauses(code, key)
+    """Plain-text summary of the listed prerequisites, e.g. "EE 210 or EE 315; and MATH 230"."""
+    clauses = readable(prereq_clauses(code, key))
     bits = []
-    for cl in clauses[:max_clauses]:
-        if len(cl) > max_opts:
+    for rule in clauses[:max_clauses]:
+        opts = [b[0] if len(b) == 1 else " and ".join(b) if len(rule) == 1 else f"({' and '.join(b)})" for b in rule]
+        if len(opts) > max_opts:
             shown = max(1, max_opts - 1)
-            extra = len(cl) - shown
-            bits.append(" or ".join(cl[:shown]) + f" or {extra} other option{'' if extra == 1 else 's'}")
+            extra = len(opts) - shown
+            bits.append(" or ".join(opts[:shown]) + f" or {extra} other option{'' if extra == 1 else 's'}")
         else:
-            bits.append(" or ".join(cl))
+            bits.append(" or ".join(opts))
     rest = len(clauses) - len(bits)
     if rest > 0:
         bits.append(f"{rest} more requirement{'' if rest == 1 else 's'}")
