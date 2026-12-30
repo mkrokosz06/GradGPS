@@ -364,6 +364,128 @@ def subject_majors_section(d: str, ranked: list[tuple[str, str, int]]) -> str:
 """
 
 
+def attrs_of(key: str) -> set[str]:
+    """Every gen-ed / cultures attribute the bulletin gives a course, across its suffixed forms."""
+    return {a for c, r in GEN_ED_RAW.items() if M.canon(c) == key for a in r.get("attrs", [])}
+
+
+def gen_ed_faq(cat: str, name: str, n: int, n_sub: int, also: list[tuple[str, int]],
+               top: list[tuple[str, int]]) -> list[tuple[str, str]]:
+    """(question, plain-text answer) pairs, rendered visibly and as FAQPage JSON-LD, word for word."""
+    faq = [(f"What does {cat} mean at Penn State?",
+            f"{cat} is the course attribute for the {name} category of Penn State General Education. "
+            f"A course marked {cat} in the bulletin counts toward that category. "
+            f"{n} courses in {n_sub} subjects carry it.")]
+    if top:
+        names = [f"{c} ({M.title_of(c)})" if M.title_of(c) else c for c, _ in top[:3]]
+        faq.append((f"Which {cat} courses do Penn State majors take most?",
+                    f"Counted across University Park suggested academic plans, the {name} ({cat}) courses "
+                    f"named by the most plans are {', '.join(names[:-1])} and {names[-1]}." if len(names) > 1 else
+                    f"Counted across University Park suggested academic plans, the {name} ({cat}) course "
+                    f"named by the most plans is {names[0]}."))
+    if also:
+        parts = [f"{k} carry {M.GEN_ED[a]} ({a})" for a, k in also]
+        faq.append((f"Do any {cat} courses also carry another attribute?",
+                    "Yes. Of the " + str(n) + f" {cat} courses, " + (", ".join(parts[:-1]) + " and " + parts[-1]
+                    if len(parts) > 1 else parts[0]) + ". How a course counts in your degree is set by your "
+                    "program, so check your degree audit and confirm with your adviser."))
+    faq.append((f"Where does Penn State publish the list of {cat} courses?",
+                f"In the Penn State Undergraduate Bulletin. This page is built from the bulletin's course "
+                f"attributes. Course offerings change, so check the bulletin and LionPATH before you enroll."))
+    return faq
+
+
+def gen_ed_page(cat: str, s: str, codes: list[str], published: set[str], where: dict[str, list[dict]]) -> str:
+    name = M.GEN_ED[cat]
+    slug = f"gen-ed-{s}"
+    url = f"https://gradgps.com/courses/{slug}"
+    n = len(codes)
+    by_dept: dict[str, list[str]] = defaultdict(list)
+    for c in codes:
+        by_dept[dept_of(c)].append(c)
+    n_sub = len(by_dept)
+    big = sorted(by_dept.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:5]
+    other = Counter(a for c in codes for a in attrs_of(c) if a != cat and a in GEN_ED_SLUG)
+    also = [(a, other[a]) for a in ("US", "IL") if a != cat and other[a]]
+    plans = {c: len({p["slug"] for p in where.get(c, [])}) for c in codes}
+    top = sorted(((c, k) for c, k in plans.items() if k), key=lambda ck: (-ck[1], dept_of(ck[0]), course_num(ck[0])))[:10]
+    lv = Counter(min(course_num(c)[0] // 100, 3) for c in codes)
+    cr = Counter(credits_label(c) for c in codes).most_common(1)
+
+    title = f"Penn State {cat} Courses: All {n} {name} Gen Eds | GradGPS"
+    if len(title) > 65:
+        title = f"Penn State {cat} Courses: All {n} {name} Gen Eds"
+    desc = (f"Every Penn State course with the {name} ({cat}) gen ed attribute: {n} courses by subject, "
+            f"the ones major plans name most" + (", and which also carry " + " or ".join(a for a, _ in also) if also else "") + ".")
+    faq = gen_ed_faq(cat, name, n, n_sub, also, top)
+    faq_ld = {"@context": "https://schema.org", "@type": "FAQPage",
+              "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                             for q, a in faq]}
+    head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", "https://gradgps.com/courses/"),
+                                     (f"{name} ({cat})", url)]) + f"""
+<script type="application/ld+json">
+{M.json.dumps(faq_ld, indent=2, ensure_ascii=False)}
+</script>"""
+
+    facts = [f"<li><strong>{n}</strong> courses in <strong>{n_sub}</strong> subjects</li>",
+             "<li>By course number: " + " &middot; ".join(f"<strong>{lv[k]}</strong> {lab}" for k, lab in
+                ((0, "under 100"), (1, "in the 100s"), (2, "in the 200s"), (3, "at 300 or higher")) if lv[k]) + "</li>"]
+    if cr:
+        facts.append(f"<li>Most common size: <strong>{esc(cr[0][0])}</strong> ({cr[0][1]} courses)</li>")
+    facts.append("<li>Largest subjects: " + ", ".join(
+        f'<a href="#{M.slugify(d)}">{esc(d)}</a> ({len(v)})' for d, v in big) + "</li>")
+    for a, k in also:
+        facts.append(f'<li><strong>{k}</strong> also carry <a href="/courses/gen-ed-{GEN_ED_SLUG[a]}">{esc(M.GEN_ED[a])} ({a})</a></li>')
+
+    top_html = ""
+    if top:
+        items = "".join(
+            f'<li><span>{link_titled(c, published)}</span> <span class="m-meta">{k} plan{"" if k == 1 else "s"}</span></li>'
+            for c, k in top)
+        top_html = f"""
+  <div class="wrap prose">
+    <h2>Which {esc(cat)} courses do major plans name most?</h2>
+    <p>Counted across every University Park suggested academic plan page: how many plans name each course. Open a course to see which majors take it and in which semester.</p>
+    <ul class="major-list course-list">{items}</ul>
+  </div>
+"""
+    jump = " &middot; ".join(f'<a href="#{M.slugify(d)}">{esc(d)}</a>' for d in sorted(by_dept))
+    groups = "".join(
+        f'\n    <h3 id="{M.slugify(d)}">{esc(d)} <span class="m-meta">{len(v)}</span></h3>\n    <ul class="major-list course-list">'
+        + "".join(f'<li><span>{link_titled(c, published)}</span> <span class="m-meta">{esc(credits_label(c))}</span></li>' for c in v)
+        + "</ul>"
+        for d, v in sorted(by_dept.items()))
+    faq_html = "".join(f"""
+    <div class="faq-item">
+      <h3>{esc(q)}</h3>
+      <p>{esc(a)}</p>
+    </div>""" for q, a in faq)
+    main = f"""  <div class="wrap page-head">
+    <p class="kicker"><a href="/courses/">Courses</a> &rsaquo; {esc(name)} ({esc(cat)})</p>
+    <h1>Penn State {esc(name)} ({esc(cat)}) courses</h1>
+    <p class="lede">{esc(cat)} is Penn State&rsquo;s General Education attribute for {esc(name)}. {n} courses in {n_sub} subjects carry it in the Penn State bulletin; all of them are listed below by subject, with credits.</p>
+  </div>
+
+  <div class="wrap prose">
+    <h2>{esc(name)} ({esc(cat)}) at a glance</h2>
+    <ul>{"".join(facts)}</ul>
+    <p>This list is a guide. Your program decides how gen eds count toward your degree, so check your degree audit and confirm with your academic adviser.</p>
+  </div>
+{top_html}
+  <div class="wrap prose">
+    <h2>Every {esc(name)} ({esc(cat)}) course, by subject</h2>
+    <p>Jump to a subject: {jump}</p>{groups}
+  </div>
+
+  <div class="wrap prose faq-list">
+    <h2>{esc(name)} ({esc(cat)}) questions</h2>{faq_html}
+    <p class="source">Course attributes come from the <a href="https://bulletins.psu.edu/undergraduate/">Penn State Undergraduate Bulletin</a>. GradGPS is an independent student project and isn&rsquo;t affiliated with Penn State.</p>
+  </div>
+
+{COURSE_CTA}"""
+    return M.page(head, "page-majors", main)
+
+
 def index_page(depts: dict[str, list[str]]) -> str:
     url = "https://gradgps.com/courses/"
     n = sum(len(v) for v in depts.values())
@@ -497,17 +619,9 @@ def main() -> int:
         )
 
     for cat, s in GEN_ED_SLUG.items():
-        name = M.GEN_ED[cat]
         codes = sorted({k for k in (M.canon(c) for c, r in GEN_ED_RAW.items() if cat in r.get("attrs", [])) if k},
                        key=lambda c: (dept_of(c), course_num(c)))
-        slug = f"gen-ed-{s}"
-        pages[slug] = list_page(
-            slug, f"Penn State {name} ({cat}) Gen Ed Courses: Full List",
-            f"Penn State {esc(name)} ({cat}) courses",
-            f"All {len(codes)} courses that carry the {esc(name)} ({cat}) General Education attribute in the Penn State bulletin.",
-            f"Every Penn State course that counts for {name} ({cat}) General Education: {len(codes)} courses with titles and credits.",
-            [(f"{name} ({cat})", f"https://gradgps.com/courses/{slug}")], codes, published,
-        )
+        pages[f"gen-ed-{s}"] = gen_ed_page(cat, s, codes, published, where)
 
     for slug, text in pages.items():
         M.write(OUT / f"{slug}.html", text)
