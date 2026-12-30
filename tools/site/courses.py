@@ -176,6 +176,48 @@ def leads_to(published: set[str]) -> dict[str, set[str]]:
     return out
 
 
+def prereq_phrase(code: str, key: str = "pre", max_clauses: int = 4, max_opts: int = 3) -> str:
+    """Plain-text summary of the listed prerequisite clauses, e.g. "EE 210 or EE 315; and MATH 230"."""
+    clauses = prereq_clauses(code, key)
+    bits = []
+    for cl in clauses[:max_clauses]:
+        if len(cl) > max_opts:
+            shown = max(1, max_opts - 1)
+            extra = len(cl) - shown
+            bits.append(" or ".join(cl[:shown]) + f" or {extra} other option{'' if extra == 1 else 's'}")
+        else:
+            bits.append(" or ".join(cl))
+    rest = len(clauses) - len(bits)
+    if rest > 0:
+        bits.append(f"{rest} more requirement{'' if rest == 1 else 's'}")
+    if len(bits) <= 1:
+        return "".join(bits)
+    return "; ".join(bits[:-1]) + "; and " + bits[-1] if any(" or " in b for b in bits) else ", ".join(bits[:-1]) + " and " + bits[-1]
+
+
+def course_desc(code: str, title: str, cr: str, n: int, when: str | None) -> str:
+    """Meta description that states the facts (credits, listed prerequisites, plans), under ~160 chars."""
+    base = (f"{code} ({cr})" if cr else code) + f" at Penn State: {title}."
+    if n:
+        plan_full = f"In {n} major{chr(39) + 's' if n == 1 else 's' + chr(39)} suggested plan{'' if n == 1 else 's'}" + (f", {when}." if when else ".")
+        plan_short = plan_full.split(",")[0].rstrip(".") + "."
+    else:
+        plan_full = plan_short = "Counts toward Entrance to Major."
+    tries = []
+    if prereq_clauses(code):
+        for mc, mo in ((2, 3), (2, 2), (1, 2), (1, 1)):
+            pre = f"Prerequisites: {prereq_phrase(code, max_clauses=mc, max_opts=mo)}."
+            tries += [f"{base} {pre} {plan_full}", f"{base} {pre} {plan_short}"]
+        tries += [f"{base} {plan_full} Prerequisites and what it unlocks.", f"{base} {plan_full}", f"{base} {plan_short}"]
+    else:
+        tries += [f"{base} {plan_full} See which majors take it and when, and what it unlocks.",
+                  f"{base} {plan_full}", f"{base} {plan_short}"]
+    for t in tries:
+        if len(t) <= 160:
+            return t
+    return tries[-1]
+
+
 def gen_ed_of(code: str) -> list[str]:
     rec = GEN_ED_RAW.get(code) or GEN_ED_RAW.get(re.sub(r"[WHMXY]$", "", code))
     return [a for a in (rec or {}).get("attrs", []) if a in GEN_ED_SLUG]
@@ -235,16 +277,17 @@ def course_page(code: str, published: set[str], places: list[dict], gate_list: l
         reach = f"It appears in {n} University Park major plan{'' if n == 1 else 's'}" + (f", {when}" if when else "") + "."
     else:
         reach = "It counts toward the Entrance to Major for the programs below."
+    pre_txt, co_txt = prereq_phrase(code), prereq_phrase(code, "co")
+    if pre_txt:
+        reach += f" Listed prerequisites: {esc(pre_txt)}."
+    if co_txt:
+        reach += f" Can be taken alongside: {esc(co_txt)}."
+    if unlocks:
+        reach += f" It is a prerequisite for {len(unlocks)} course{'' if len(unlocks) == 1 else 's'}."
     page_title = f"{code}: {title} | Penn State"
     if len(page_title) > 65:
         page_title = f"{code}: {title}"
-    desc_bits = [f"{code} ({cr})" if cr else code, f"at Penn State: {title}."]
-    if n:
-        desc_bits.append(f"Which of {n} majors' suggested plans include it and in which semester,")
-    else:
-        desc_bits.append("Which majors' entrance requirements include it,")
-    desc_bits.append("its prerequisites, and what it unlocks.")
-    desc = " ".join(desc_bits)
+    desc = course_desc(code, title, cr, n, when)
 
     head = M.meta(page_title, desc, url, [
         ("Home", "https://gradgps.com/"), ("Courses", "https://gradgps.com/courses/"),
