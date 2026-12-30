@@ -23,6 +23,7 @@ page says so rather than presenting the list as complete.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -47,6 +48,17 @@ COURSE_CTA = """  <section class="cta">
       <img class="pin" src="/logo.png" width="68" height="68" alt="" aria-hidden="true" />
       <h2>Planning when to take it?</h2>
       <p>GradGPS reads your LionPATH transcript and lays out every semester you have left, with each course placed after its prerequisites, including AP, transfer credit and switched majors.</p>
+      <a class="btn btn-navy" href="/download">Get the app</a>
+      <p class="hero-note">Free &middot; iPhone &middot; not affiliated with Penn State</p>
+    </div>
+  </section>"""
+
+
+HUB_CTA = """  <section class="cta">
+    <div class="wrap">
+      <img class="pin" src="/logo.png" width="68" height="68" alt="" aria-hidden="true" />
+      <h2>Which of these do you still need?</h2>
+      <p>GradGPS reads your LionPATH transcript, runs a degree audit for your major and lays out every semester you have left, with each course placed after its prerequisites.</p>
       <a class="btn btn-navy" href="/download">Get the app</a>
       <p class="hero-note">Free &middot; iPhone &middot; not affiliated with Penn State</p>
     </div>
@@ -474,34 +486,127 @@ def gen_ed_page(cat: str, s: str, codes: list[str], published: set[str], where: 
     return M.page(head, "page-majors", main)
 
 
+# Plan codes the bulletin's course list has under another number: the title comes from there.
+RENUMBERED = {"LA 283": "LA 83"}
+
+
+def required_counts() -> tuple[Counter, dict[str, float]]:
+    """(course -> plan pages that require it by name, course -> credits the plan gives it).
+    Counts every code a plan names, including the few with no course page (LA 283)."""
+    req: Counter = Counter()
+    plan_cr: dict[str, float] = {}
+    for _, _, tpl in plan_pages():
+        named = {M.canon(s["code"]) or s["code"]: s.get("credits")
+                 for sem in tpl["semesters"] for s in sem["slots"] if s["type"] == "course"}
+        req.update(named.keys())
+        for c, cr in named.items():
+            plan_cr.setdefault(c, cr)
+    return req, plan_cr
+
+
 def index_page(depts: dict[str, list[str]]) -> str:
     url = "https://gradgps.com/courses/"
     n = sum(len(v) for v in depts.values())
-    title = "Penn State Courses in University Park Major Plans | GradGPS"
-    desc = (f"{n} Penn State courses: which majors' suggested academic plans include each one and when, "
-            "prerequisites, and General Education course lists by category.")
-    head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", url)])
+    title = "Penn State Course List by Subject, With Prerequisites | GradGPS"
+    n_sub = len(depts)
+    desc = (f"{n:,} Penn State courses in {n_sub} subjects, each with credits, listed prerequisites and the "
+            "majors whose suggested plans include it, plus gen ed lists.")
+    # The hub answers "penn state course list" first: what this list is (and isn't), the
+    # courses the most plans name, then the browse lists. Every number is computed.
+    published = {c for v in depts.values() for c in v}
+    # Count only plans that require the course by name: a "pick one of" slot (first-year writing,
+    # speech) would otherwise rank every alternative, honors sections included.
+    req, plan_cr = required_counts()
+    top = sorted(req, key=lambda c: (-req[c], dept_of(c), course_num(c)))[:12]
+
+    def top_title(c: str) -> str:
+        return M.title_of(c) or M.title_of(RENUMBERED.get(c, c)) or ""
+
+    def top_credits(c: str) -> str:
+        if c in M.COURSES:
+            return credits_label(c)
+        cr = plan_cr.get(c)
+        return f"{M.fmt_cr(cr)} credit{'' if cr == 1 else 's'}" if cr else ""
+
+    def top_cell(c: str) -> str:
+        if c in published:
+            return link_titled(c, published)
+        return f'<span class="c-code">{esc(c)}</span> <span class="c-title">{esc(top_title(c))}</span>'
+
+    named = [f"{c} ({top_title(c)})" if top_title(c) else c for c in top[:3]]
+    faq = [
+        ("Is this the complete Penn State course catalog?",
+         f"No. It lists the {n:,} courses that University Park suggested academic plans or Entrance to Major "
+         "requirements name, in " + str(n_sub) + " subjects. The Penn State Undergraduate Bulletin publishes every "
+         "course with its full description; each course page here links to its bulletin entry."),
+    ]
+    if len(named) == 3:
+        faq.append(("Which Penn State courses do the most majors require?",
+                    "Counted across University Park suggested academic plans, the courses the most plans require "
+                    f"by name are {named[0]}, {named[1]} and {named[2]}. Choices such as first-year writing and "
+                    f"speech, where a plan lets you pick one of several courses, aren't counted. The table on this "
+                    f"page lists the top {len(top)}."))
+    faq.append(("Where do the prerequisites on these pages come from?",
+                "From the prerequisites the Penn State Undergraduate Bulletin lists for each course. Rules that can "
+                "also be met by placement, permission or class standing are left out, so check the bulletin for "
+                "the full rule and confirm your plan with your academic adviser."))
+    faq_ld = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                       for q, a in faq],
+    }
+    head = M.meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Courses", url)]) + f"""
+<script type="application/ld+json">
+{json.dumps(faq_ld, indent=2, ensure_ascii=False)}
+</script>"""
+    faq_html = "".join(f"""
+    <div class="faq-item">
+      <h2>{esc(q)}</h2>
+      <p>{esc(a)}</p>
+    </div>""" for q, a in faq)
     gen = "".join(f'<li><a href="/courses/gen-ed-{s}">{esc(M.GEN_ED[c])} ({c})</a></li>' for c, s in GEN_ED_SLUG.items())
     dl = "".join(
         f'<li><a href="/courses/{M.slugify(d)}">{esc(d)}</a> <span class="m-meta">{len(v)} course{"" if len(v) == 1 else "s"}</span></li>'
         for d, v in sorted(depts.items())
     )
+    rows = "".join(
+        f'<tr><td>{top_cell(c)}</td><td class="cr">{esc(top_credits(c))}</td>'
+        f'<td class="cr">{req[c]}</td></tr>' for c in top
+    )
+    top_html = f"""
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>Which courses do the most majors require?</h2>
+      <p class="section-lede">The {len(top)} courses the most University Park suggested academic plans require by name, counting each major and option plan once. Slots where you pick one of several courses aren&rsquo;t counted.</p>
+      <div class="sem course-sem"><table><thead><tr><th scope="col">Course</th><th scope="col" class="cr">Credits</th><th scope="col" class="cr">Plans</th></tr></thead>
+      <tbody>{rows}</tbody></table></div>
+    </div>
+  </section>
+""" if top else ""
     main = f"""  <div class="wrap page-head">
-    <h1>Penn State courses, in context.</h1>
+    <h1>Penn State course list by subject</h1>
     <p class="lede">
-      Every course a University Park suggested academic plan names: which majors take it, in which semester,
-      what you need first and what it unlocks.
+      {n:,} Penn State courses in {n_sub} subjects: every course a University Park suggested academic plan or
+      Entrance to Major requirement names. Open one to see its credits, listed prerequisites, which majors take it
+      and in which semester, and what it unlocks.
     </p>
+    <p class="source">Looking for a major&rsquo;s semester-by-semester plan? See <a href="/majors/">suggested academic plans for every major</a>.
+    For every Penn State course and its description, search the <a href="https://bulletins.psu.edu/undergraduate/">Penn State Undergraduate Bulletin</a>.
+    GradGPS is an independent student project and isn&rsquo;t affiliated with Penn State.</p>
   </div>
-
+{top_html}
   <div class="wrap prose">
-    <h2>General Education by category</h2>
+    <h2 id="gen-ed">General Education courses by category</h2>
     <ul class="major-list">{gen}</ul>
-    <h2>By subject</h2>
+    <h2 id="subjects">Courses by subject</h2>
     <ul class="major-list">{dl}</ul>
   </div>
 
-{M.CTA}"""
+  <div class="wrap faq-list">{faq_html}
+  </div>
+
+{HUB_CTA}"""
     return M.page(head, "page-majors", main)
 
 
