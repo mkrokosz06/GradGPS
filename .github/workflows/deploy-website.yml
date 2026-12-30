@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # find the last successful deploy
   pages: write
   id-token: write
 
@@ -34,4 +35,15 @@ jobs:
       - name: Ping IndexNow (Bing) with changed pages
         if: github.event_name == 'push'
         continue-on-error: true
-        run: python3 tools/site/indexnow.py "${{ github.event.before }}" "${{ github.sha }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        # Diff from the last deploy that finished, not from this push: when two merges land
+        # together the first deploy is cancelled, and its pages would never be pinged.
+        run: |
+          before=$(gh run list --workflow deploy-website.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha' || true)
+          if [ -z "$before" ] || ! git merge-base --is-ancestor "$before" "$GITHUB_SHA"; then
+            before="$PUSH_BEFORE"
+          fi
+          echo "Changes since $before"
+          python3 tools/site/indexnow.py "$before" "$GITHUB_SHA"
