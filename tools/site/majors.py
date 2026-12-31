@@ -351,6 +351,19 @@ def subject_lists_section(tpl: dict) -> str:
 """
 
 
+# Title test, started Dec 30 2026: these 30 plan pages add "(4-Year)" (or 5-Year) to the title.
+# "Suggested Academic Plan" stays first because it is what students search. The other plan pages are
+# the comparison, so change nothing else about these titles until the test is judged.
+TITLE_TEST = frozenset("""
+    actuarial-science aerospace-engineering animal-science architectural-engineering architecture
+    art-bfa chemistry civil-engineering computer-science digital-arts-and-media-design
+    earth-sciences economics-ba electrical-engineering energy-engineering engineering english
+    film-production finance food-science management marketing mathematics-ba musical-arts
+    physics-computation political-science-ba political-science-bs premedicine psychology-bs
+    theatre-ba theatre-bfa
+""".split())
+
+
 def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> str:
     """One plan page. `parent` = (overview slug, option name) for an option's plan."""
     program = tpl["program_name"]
@@ -382,6 +395,9 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
         h1 = f"{esc(name)} at Penn State: suggested academic plan"
         crumbs = [(name, url)]
         kicker = f'<a href="/majors/">Majors</a> &rsaquo; {esc(program)}'
+
+    if slug in TITLE_TEST:
+        title = title.replace("Suggested Academic Plan", f"Suggested Academic Plan ({yrs.replace('year', 'Year')})")
 
     desc = snippet(tpl, spec, subject)
     head = meta(title, desc, url, [("Home", "https://gradgps.com/"), ("Majors", "https://gradgps.com/majors/")] + crumbs)
