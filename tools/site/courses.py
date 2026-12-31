@@ -267,6 +267,73 @@ def typical_year(places: list[dict]) -> str | None:
     return f"usually in the {word} year"
 
 
+def plan_rows(rows_in: list[dict], published: set[str]) -> str:
+    rows = []
+    for p in sorted(rows_in, key=lambda p: (p["year"], p["season"] != "FA", p["name"].lower())):
+        alt = ""
+        if p["alternatives"]:
+            alt = '<span class="m-meta"> or ' + ", ".join(link(c, published) for c in p["alternatives"]) + "</span>"
+        rows.append(f'<tr><td><a href="/majors/{p["slug"]}">{esc(p["name"])}</a>{alt}</td>'
+                    f'<td class="cr">{when_label(p)}</td></tr>')
+    return (f'<div class="sem course-sem"><table><thead><tr><th scope="col">Major</th><th scope="col" class="cr">When</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+SEASON_ORDER = {"FA": 0, "SP": 1, "SU": 2}
+
+
+def when_chart(code: str, places: list[dict], req: list[dict]) -> str:
+    """Bar chart (a table with CSS bars) of the semester plans schedule the course in."""
+    req_ids = {id(p) for p in req}
+    by: dict[tuple[int, str], list[int]] = defaultdict(lambda: [0, 0])
+    for p in places:
+        by[(p["year"], p["season"])][0 if id(p) in req_ids else 1] += 1
+    top = max(a + b for a, b in by.values())
+    mixed = bool(req) and len(req) < len(places)
+    rows = []
+    for (year, season), (a, b) in sorted(by.items(), key=lambda kv: (kv[0][0], SEASON_ORDER.get(kv[0][1], 3))):
+        label = when_label({"year": year, "season": season})
+        bars = ""
+        if a:
+            bars += f'<span class="bar-req" style="width:{100 * a / top:.1f}%"></span>'
+        if b:
+            bars += f'<span class="bar-opt" style="width:{100 * b / top:.1f}%"></span>'
+        count = f"{a + b}" + (f' <span class="m-meta">({a} required)</span>' if mixed else "")
+        rows.append(f'<tr><td>{label}</td><td class="bar-cell" aria-hidden="true">{bars}</td><td class="cr">{count}</td></tr>')
+    key = ('<p class="chart-key"><span class="key-req"></span> required by name '
+           '<span class="key-opt"></span> one of the options</p>') if mixed else ""
+    return (f'<h3>When plans schedule {esc(code)}</h3>{key}'
+            f'<div class="sem course-sem when-chart"><table><thead><tr><th scope="col">Semester</th>'
+            f'<th scope="col" class="bar-cell"><span class="sr-only">Share</span></th><th scope="col" class="cr">Plans</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def need_section(code: str, places: list[dict], req: list[dict], opt: list[dict], published: set[str]) -> str:
+    n = len(places)
+    plans = lambda k: f"{k} University Park major plan{'' if k == 1 else 's'}"
+    if req and opt:
+        answer = (f"{esc(code)} is required by name in {plans(len(req))}, and in {len(opt)} more it is one of "
+                  f"the courses you can choose from.")
+    elif req:
+        answer = f"{esc(code)} is required by name in {plans(len(req))}."
+    else:
+        answer = (f"No University Park major plan requires {esc(code)} by name; in {plans(len(opt))} it is one "
+                  f"of the courses you can choose from.")
+    sem, k = Counter((p["year"], p["season"]) for p in places).most_common(1)[0]
+    if n >= 3:
+        answer += (f" Plans most often schedule it in {M.TERMS.get(sem[1], sem[1])} of year {sem[0]} "
+                   f"({k} of {n}).")
+    answer += " Your adviser confirms what your own plan needs."
+    body = when_chart(code, places, req) if n >= 3 else ""
+    if req:
+        body += f'<h3>Required by name ({len(req)})</h3>' + plan_rows(req, published)
+    if opt:
+        body += (f'<h3>One of the options ({len(opt)})</h3><p>The plan lets you take another course instead; '
+                 f'the alternatives are listed next to each major.</p>') + plan_rows(opt, published)
+    return section(f"Which majors need {esc(code)}?", answer,
+                   f"<p>From each major&rsquo;s Penn State suggested academic plan.</p>{body}")
+
+
 def course_page(code: str, published: set[str], places: list[dict], gate_list: list[tuple[str, str]],
                 unlocks: set[str]) -> str:
     title = M.COURSES[code]["title"]
@@ -278,8 +345,14 @@ def course_page(code: str, published: set[str], places: list[dict], gate_list: l
     n = len(places)
 
     when = typical_year(places)
+    req = [p for p in places if not p["alternatives"]]
+    opt = [p for p in places if p["alternatives"]]
     if n:
         reach = f"It appears in {n} University Park major plan{'' if n == 1 else 's'}" + (f", {when}" if when else "") + "."
+        if req and opt:
+            reach += f" Of those, {len(req)} require it by name and {len(opt)} list it as one of the options."
+        elif opt:
+            reach += f" In {'that plan' if n == 1 else 'each'} it is one of the options, not required by name."
     else:
         reach = "It counts toward the Entrance to Major for the programs below."
     pre_txt, co_txt = prereq_phrase(code), prereq_phrase(code, "co")
@@ -304,20 +377,7 @@ def course_page(code: str, published: set[str], places: list[dict], gate_list: l
 
     parts = []
     if places:
-        rows = []
-        for p in sorted(places, key=lambda p: (p["year"], p["season"] != "FA", p["name"].lower())):
-            alt = ""
-            if p["alternatives"]:
-                alt = '<span class="m-meta"> or ' + ", ".join(link(c, published) for c in p["alternatives"]) + "</span>"
-            rows.append(f'<tr><td><a href="/majors/{p["slug"]}">{esc(p["name"])}</a>{alt}</td>'
-                        f'<td class="cr">{when_label(p)}</td></tr>')
-        parts.append(section(
-            f"Majors whose plan includes {esc(code)}",
-            "From each major&rsquo;s Penn State suggested academic plan, with the semester it&rsquo;s scheduled in. "
-            "&ldquo;Or&rdquo; means the plan lets you take another course instead.",
-            f'<div class="sem course-sem"><table><thead><tr><th scope="col">Major</th><th scope="col" class="cr">When</th></tr></thead>'
-            f'<tbody>{"".join(rows)}</tbody></table></div>',
-        ))
+        parts.append(need_section(code, places, req, opt, published))
     if gate_list:
         items = "".join(
             f'<li><a href="/majors/{s}">{esc(p)}</a></li>' if s else f"<li>{esc(p)}</li>"
