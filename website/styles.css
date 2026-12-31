@@ -566,3 +566,16 @@ a.c-code:hover { text-decoration-color: currentColor; }
   .plan-grid { grid-template-columns: 1fr; }
   .course-sem .cr { width: auto; white-space: normal; }
 }
+
+/* Course pages: "When plans schedule it" bar chart */
+.when-chart .bar-cell { width: 45%; padding-right: 10px; }
+.when-chart td.bar-cell { display: table-cell; white-space: nowrap; font-size: 0; }
+.bar-req, .bar-opt { display: inline-block; height: 12px; vertical-align: middle; }
+.bar-req { background: var(--navy); border-radius: 3px 0 0 3px; }
+.bar-opt { background: #9fb4d6; border-radius: 0 3px 3px 0; }
+.bar-req:last-child { border-radius: 3px; }
+.bar-opt:first-child { border-radius: 3px; }
+.chart-key { font-size: 14px; color: var(--ink-soft); margin: 4px 0 10px; }
+.key-req, .key-opt { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin: 0 4px 0 10px; }
+.key-req { background: var(--navy); margin-left: 0; }
+.key-opt { background: #9fb4d6; }
