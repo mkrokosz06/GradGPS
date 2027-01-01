@@ -549,6 +549,17 @@ h2 {
 .major-list a { font-size: 18px; font-weight: 500; text-decoration: none; }
 .major-list a:hover { text-decoration: underline; }
 .m-meta { color: var(--missing); font-size: 14px; white-space: nowrap; }
+/* Major pages: "requirements at a glance" stacked bar */
+.req-bar { display: flex; height: 18px; border-radius: 6px; overflow: hidden; background: var(--line); margin: 6px 0 12px; max-width: 48em; }
+.req-seg { display: block; height: 100%; }
+.req-keys { list-style: none; padding: 0; margin: 0 0 18px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 15px; color: var(--ink); }
+.req-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+.req-named { background: var(--navy); }
+.req-pick { background: var(--blue); }
+.req-lists { background: #6f8fc4; }
+.req-ba { background: var(--progress); }
+.req-gened { background: var(--done); }
+.req-elective { background: #b9c8e3; }
 .major-list li.has-options { flex-wrap: wrap; }
 .major-list .opt-list { flex-basis: 100%; list-style: none; padding: 4px 0 0 20px !important; margin: 0; }
 .major-list .opt-list li { border-top: 0; padding: 4px 0; }

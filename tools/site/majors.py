@@ -351,6 +351,120 @@ def subject_lists_section(tpl: dict) -> str:
 """
 
 
+# Kinds of credit in a suggested plan, in the order the "at a glance" bar shows them.
+REQ_KINDS = [
+    ("named", "Courses named in the plan"),
+    ("pick", "Pick one from a short list"),
+    ("lists", "Chosen from the major&rsquo;s own lists"),
+    ("ba", "World language"),
+    ("gened", "General education"),
+    ("elective", "Electives"),
+]
+LIST_POOLS = {"major_selection", "supporting", "major_elective", "dept_level", "application_focus", "business_breadth"}
+
+
+def req_kind(slot: dict) -> str:
+    kind = slot["type"]
+    if kind == "course":
+        return "named"
+    if kind == "choose_one":
+        return "pick"
+    if kind == "gen_ed":
+        return "gened"
+    if kind == "pool":
+        return "lists" if slot.get("ref") in LIST_POOLS else "ba"
+    return "elective"
+
+
+def requirements_section(tpl: dict, spec: dict | None, subject: str) -> str:
+    """"<Major> major requirements at a glance": the plan's credits by kind, as a sentence,
+    a stacked bar and a short list. Counted from the suggested plan only, nothing added."""
+    credits = {k: 0.0 for k, _ in REQ_KINDS}
+    slots = {k: 0 for k, _ in REQ_KINDS}
+    gen_cats: Counter = Counter()
+    doubles = 0.0
+    labels: Counter = Counter()
+    has_ba = False
+    pick_eg: list[str] = []
+    for sem in tpl["semesters"]:
+        for slot in sem["slots"]:
+            k = req_kind(slot)
+            credits[k] += slot["credits"]
+            slots[k] += 1
+            if k == "gened":
+                gen_cats[slot.get("category") or ""] += slot["credits"]
+            elif slot.get("gen_ed") and k in ("named", "pick"):
+                doubles += slot["credits"]
+            if k == "ba" and slot.get("ref") == "ba_requirement":
+                has_ba = True
+            if k == "pick" and not pick_eg and 2 <= len(slot.get("codes") or []) <= 3:
+                pick_eg = slot["codes"]
+            if k == "lists":
+                labels[re.sub(r"\s*\(.*?\)\s*$", "", slot.get("label") or "")] += 1
+    total = sum(credits.values())
+    if not total:
+        return ""
+    ba_label = "World language and B.A. requirements" if has_ba else "World language"
+    kinds = [(k, ba_label if k == "ba" else label) for k, label in REQ_KINDS]
+    words = {
+        "named": "{c} credits of named courses",
+        "pick": "{c} of pick-one choices",
+        "lists": "{c} from the major&rsquo;s own lists",
+        "ba": "{c} of " + ba_label.replace("W", "w", 1),
+        "gened": "{c} of gen eds",
+        "elective": "{c} of electives",
+    }
+    parts = [words[k].format(c=fmt_cr(credits[k])) for k, _ in REQ_KINDS if credits[k]]
+    said = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    ent = entrance_summary(spec)
+    if ent[:1].isdigit() and not spec["groups"]:
+        ent = "a " + ent  # "a 2.00 GPA"
+    ent_s = f" To enter the major you need {ent}." if ent else ""
+    answer = (f"Penn State&rsquo;s suggested plan for the {esc(subject)} comes to {fmt_cr(tpl['total_credits'])} credits: "
+              f"{said}.{ent_s}")
+
+    segs, keys = [], []
+    for k, label in kinds:
+        if not credits[k]:
+            continue
+        pct = 100 * credits[k] / total
+        segs.append(f'<span class="req-seg req-{k}" style="width:{pct:.1f}%"></span>')
+        keys.append(f'<li><span class="req-key req-{k}"></span>{label} <span class="m-meta">{fmt_cr(credits[k])} cr</span></li>')
+    aria = "; ".join(f"{re.sub('&rsquo;', chr(39), label)}: {fmt_cr(credits[k])} credits" for k, label in kinds if credits[k])
+
+    items = []
+    if slots["named"]:
+        n = slots["named"]
+        items.append(f"<li><strong>{n} named course{'' if n == 1 else 's'}</strong> ({fmt_cr(credits['named'])} credits), each listed by code in the plan below.</li>")
+    if slots["pick"]:
+        n = slots["pick"]
+        items.append(f"<li><strong>{n} pick-one choice{'' if n == 1 else 's'}</strong> ({fmt_cr(credits['pick'])} credits)"
+                     + (f", such as {' or '.join(esc(c) for c in pick_eg)}" if pick_eg else "") + ".</li>")
+    if labels:
+        top = ", ".join(f"{esc(l)}{f' &times; {c}' if c > 1 else ''}" for l, c in labels.most_common(3) if l)
+        if top:
+            items.append(f"<li><strong>Courses you choose</strong>: {top}. Your adviser and the bulletin list what counts.</li>")
+    if credits["gened"]:
+        cats = ", ".join(
+            (f"{esc(GEN_ED[c])} ({esc(c)}) {fmt_cr(v)}" if c in GEN_ED else f"{esc(c)} {fmt_cr(v)}" if c else f"any category {fmt_cr(v)}")
+            for c, v in sorted(gen_cats.items(), key=lambda kv: (kv[0] == "", -kv[1], kv[0]))
+        )
+        items.append(f"<li><strong>General education slots</strong>: {cats} credits.</li>")
+    if doubles:
+        items.append(f"<li><strong>{fmt_cr(doubles)} credits</strong> of the named and pick-one courses also count toward general education.</li>")
+
+    return f"""  <section class="block major-block">
+    <div class="wrap">
+      <h2>{esc(subject)} major requirements at a glance</h2>
+      <p class="section-lede">{answer}</p>
+      <div class="req-bar" role="img" aria-label="Credits in the suggested plan by kind: {esc(aria)}">{"".join(segs)}</div>
+      <ul class="req-keys">{"".join(keys)}</ul>
+      <div class="prose major-prose"><ul>{"".join(items)}</ul>
+      <p>These counts come from the suggested plan itself. The bulletin&rsquo;s degree requirements decide what finally counts, so check your degree audit and confirm with your academic adviser.</p></div>
+    </div>
+  </section>"""
+
+
 # Title test, started Dec 30 2026: these 30 plan pages add "(4-Year)" (or 5-Year) to the title.
 # "Suggested Academic Plan" stays first because it is what students search. The other plan pages are
 # the comparison, so change nothing else about these titles until the test is judged.
@@ -413,6 +527,8 @@ def major_page(tpl: dict, slug: str, parent: tuple[str, str] | None = None) -> s
       {total} credits in all, with every course titled and the Entrance to Major courses marked.
     </p>
   </div>
+
+{requirements_section(tpl, spec, subject)}
 
 {entrance_section(spec, source)}
 
