@@ -566,3 +566,12 @@ a.c-code:hover { text-decoration-color: currentColor; }
   .plan-grid { grid-template-columns: 1fr; }
   .course-sem .cr { width: auto; white-space: normal; }
 }
+/* Credits to graduate */
+.cr-chart { width: 100%; max-width: 40em; border-collapse: collapse; margin: 22px 0 8px; font-size: 15px; }
+.cr-chart caption { text-align: left; font-weight: 600; padding-bottom: 8px; }
+.cr-chart th, .cr-chart td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.cr-chart td.cr-bar-cell { width: 100%; }
+.cr-bar { display: block; height: 14px; min-width: 2px; background: var(--blue); border-radius: 3px; }
+.cr-chart .cr-n { text-align: right; width: 3em; }
+.cr-table { max-width: 44em; }
+.cr-table .cr { width: 6em; }

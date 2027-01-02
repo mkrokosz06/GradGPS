@@ -600,6 +600,8 @@ def index_page(programs: list[dict], n_pages: int = 0) -> str:
       </ul>
       <p>Want the plan rebuilt around the classes you&rsquo;ve already taken? The
         <a href="/four-year-plan">GradGPS 4-year plan generator</a> starts from the same suggested plan.</p>
+      <p>How many credits does each plan add up to? See
+        <a href="/credits-to-graduate">credits to graduate from Penn State, by major</a>.</p>
 {example_semester()}
       </div>
     </div>
@@ -618,6 +620,204 @@ def index_page(programs: list[dict], n_pages: int = 0) -> str:
 
 {CTA}"""
     return page(head, "page-majors", main)
+
+
+CREDITS_URL = "https://gradgps.com/credits-to-graduate"
+CREDIT_BANDS = [("Under 120", lambda c: c < 120), ("120", lambda c: c == 120),
+                ("120.5 to 123", lambda c: 120 < c <= 123), ("123.5 to 126", lambda c: 123 < c <= 126),
+                ("126.5 to 130", lambda c: 126 < c <= 130), ("130.5 to 140", lambda c: 130 < c <= 140),
+                ("Over 140", lambda c: c > 140)]
+
+
+def plan_label(tpl: dict) -> str:
+    name = short_name(tpl["program_name"])
+    deg = tpl.get("degree") or ""
+    label = f"{name}, {deg}" if deg else name
+    return f"{label}: {tpl['subplan']} option" if tpl.get("subplan") else label
+
+
+def plan_years(tpl: dict) -> int:
+    return max(s["year"] for s in tpl["semesters"])
+
+
+def summers(tpl: dict) -> int:
+    return sum(1 for s in tpl["semesters"] if s["term_season"] == "SU")
+
+
+def credits_faq(plans: list[tuple[dict, str]]) -> list[tuple[str, str]]:
+    """(question, plain-text answer) for the credits page, computed from the plans.
+    The same strings render visibly and as FAQPage JSON-LD."""
+    tot = sorted(t["total_credits"] for t, _ in plans)
+    n = len(tot)
+    at = sum(1 for c in tot if c == 120)
+    over = sum(1 for c in tot if c > 120)
+    under = sum(1 for c in tot if c < 120)
+    band = sum(1 for c in tot if 120 <= c <= 125)
+    top = max(plans, key=lambda ps: ps[0]["total_credits"])[0]
+    top3 = sorted(plans, key=lambda ps: (-ps[0]["total_credits"], plan_label(ps[0])))[:3]
+    sems = [s["credits"] for t, _ in plans for s in t["semesters"] if s["term_season"] != "SU"]
+    common, common_n = Counter(sems).most_common(1)[0]
+    mid = sum(1 for c in sems if 14 <= c <= 17)
+    years = Counter(plan_years(t) for t, _ in plans)
+    longer = sorted((t for t, _ in plans if plan_years(t) > 4), key=plan_label)
+    summer = sum(1 for t, _ in plans if plan_years(t) <= 4 and summers(t))
+    heavy = [t for t, _ in plans if t["total_credits"] > 125]
+    heavy4 = sum(1 for t in heavy if plan_years(t) <= 4)
+    return [
+        ("How many credits do you need to graduate from Penn State?",
+         f"Most Penn State suggested academic plans add up to 120 to 125 credits ({band} of {n} "
+         f"University Park plans). {at} total exactly 120, {over} total more, up to {fmt_cr(top['total_credits'])} "
+         f"for {plan_label(top)}, and {under} total less. Your major's plan sets your number, so confirm it "
+         "with your academic adviser."),
+        ("Which Penn State majors need the most credits?",
+         "The longest plans are " + ", ".join(f"{plan_label(t)} ({fmt_cr(t['total_credits'])})" for t, _ in top3)
+         + f". In all, {over} of the {n} plans go past 120 credits."),
+        ("How many credits a semester do Penn State plans schedule?",
+         f"{fmt_cr(common)} credits is the most common fall or spring load ({common_n} of {len(sems)} fall and "
+         f"spring semesters in these plans), and {round(100 * mid / len(sems))}% carry 14 to 17 credits. "
+         f"Of the {len(heavy)} plans over 125 credits, {heavy4} still fit in four years, so they carry more "
+         "credits each semester."),
+        ("Does every Penn State plan take four years?",
+         f"Almost. {years.get(4, 0)} of the {n} plans fit in four years, and {summer} of those also schedule "
+         f"one or more summer sessions. {len(longer)} run into a fifth year: "
+         + ", ".join(plan_label(t) for t in longer).rstrip(".") + "."),
+        ("Why do some plans add up to fewer than 120 credits?",
+         f"{under} plans list fewer than 120 credits across their semesters. The plan total is only what "
+         "the suggested semesters list; the degree's own credit minimum is stated on its bulletin page, "
+         "linked from each major page. Check it, and your adviser, before you count on a lower number."),
+    ]
+
+
+def credits_page(plans: list[tuple[dict, str]]) -> str:
+    """One page answering 'how many credits to graduate from Penn State', computed from
+    the same suggested plans as the major pages (one row per plan page)."""
+    n = len(plans)
+    tot = sorted(t["total_credits"] for t, _ in plans)
+    faq = credits_faq(plans)
+    title = "How Many Credits to Graduate from Penn State? Every Major"
+    desc = (f"Penn State's suggested academic plans add up to {fmt_cr(tot[0])} to {fmt_cr(tot[-1])} credits. "
+            f"See the total for all {n} University Park plans and which majors need the most.")
+    faq_ld = {"@context": "https://schema.org", "@type": "FAQPage",
+              "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                             for q, a in faq]}
+    head = meta(title, desc, CREDITS_URL, [("Home", "https://gradgps.com/"),
+                                           ("Majors", "https://gradgps.com/majors/"),
+                                           ("Credits to graduate", CREDITS_URL)]) + f"""
+<script type="application/ld+json">
+{json.dumps(faq_ld, indent=2, ensure_ascii=False)}
+</script>"""
+    (q0, a0), (q1, a1), (q2, a2), (q3, a3), (q4, a4) = faq
+    median = tot[n // 2] if n % 2 else (tot[n // 2 - 1] + tot[n // 2]) / 2
+    common, common_n = Counter(tot).most_common(1)[0]
+    n_summer = sum(1 for t, _ in plans if summers(t))
+
+    bands = [(lab, sum(1 for c in tot if f(c))) for lab, f in CREDIT_BANDS]
+    peak = max(k for _, k in bands) or 1
+    chart = "".join(
+        f'<tr><th scope="row">{esc(lab)}</th><td class="cr-bar-cell"><span class="cr-bar" style="width:{round(100 * k / peak)}%"></span></td>'
+        f'<td class="cr-n">{k}</td></tr>' for lab, k in bands)
+
+    def row(t, slug):
+        return (f'<tr><td><a href="/majors/{slug}">{esc(plan_label(t))}</a></td>'
+                f'<td class="cr">{fmt_cr(t["total_credits"])}</td><td class="cr">{plan_years(t)}</td></tr>')
+
+    head_row = '<tr><th>Plan</th><th class="cr">Credits</th><th class="cr">Years</th></tr>'
+    by_cr = sorted(plans, key=lambda ps: (-ps[0]["total_credits"], plan_label(ps[0])))
+    most = "".join(row(t, s) for t, s in by_cr[:15])
+    low = "".join(f'<li><a href="/majors/{s}">{esc(plan_label(t))}</a> <span class="m-meta">{fmt_cr(t["total_credits"])} credits</span></li>'
+                  for t, s in sorted(plans, key=lambda ps: (ps[0]["total_credits"], plan_label(ps[0])))
+                  if t["total_credits"] < 120)
+    def terms(t):
+        su = summers(t)
+        return f"{plan_years(t)} years" + (f" + {su} summer{'' if su == 1 else 's'}" if su else "")
+
+    long_ = "".join(f'<li><a href="/majors/{s}">{esc(plan_label(t))}</a> <span class="m-meta">{terms(t)}, {fmt_cr(t["total_credits"])} credits</span></li>'
+                    for t, s in sorted(plans, key=lambda ps: (-plan_years(ps[0]), -summers(ps[0]), plan_label(ps[0])))
+                    if plan_years(t) > 4 or summers(t))
+    every = "".join(row(t, s) for t, s in sorted(plans, key=lambda ps: plan_label(ps[0]).lower()))
+
+    main = f"""  <div class="wrap page-head">
+    <h1>{esc(q0)}</h1>
+    <p class="lede">{esc(a0)}</p>
+  </div>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>Penn State credits to graduate, at a glance</h2>
+      <div class="prose major-prose">
+      <ul class="req-list">
+        <li>Most common plan total: <strong>{fmt_cr(common)} credits</strong> ({common_n} of {n} plans)</li>
+        <li>Median plan total: <strong>{fmt_cr(median)} credits</strong></li>
+        <li>Range: <strong>{fmt_cr(tot[0])} to {fmt_cr(tot[-1])} credits</strong></li>
+        <li>Plans that fit in four years: <strong>{sum(1 for t, _ in plans if plan_years(t) <= 4)} of {n}</strong></li>
+        <li>Plans with a summer session: <strong>{n_summer}</strong></li>
+      </ul>
+      <table class="cr-chart" aria-label="Number of plans by total credits">
+        <caption>University Park suggested plans by total credits ({n} plans)</caption>
+        <tr><th scope="col">Total credits</th><th scope="col">Plans</th><th scope="col" class="cr-n">Count</th></tr>
+        {chart}
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>{esc(q1)}</h2>
+      <p class="section-lede">{esc(a1)}</p>
+      <div class="prose major-prose">
+      <table class="sem cr-table">{head_row}{most}</table>
+      </div>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>{esc(q2)}</h2>
+      <p class="section-lede">{esc(a2)}</p>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>{esc(q3)}</h2>
+      <p class="section-lede">{esc(a3)}</p>
+      <div class="prose"><ul class="major-list">{long_}</ul></div>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2>{esc(q4)}</h2>
+      <p class="section-lede">{esc(a4)}</p>
+      <div class="prose"><ul class="major-list">{low}</ul></div>
+    </div>
+  </section>
+
+  <section class="block major-block">
+    <div class="wrap">
+      <h2 id="every-plan">Credits for every University Park plan</h2>
+      <p class="section-lede">All {n} plans, A to Z. Each links to its semester-by-semester plan and Entrance to Major courses.</p>
+      <div class="prose major-prose">
+      <table class="sem cr-table">{head_row}{every}</table>
+      <p class="source">Totals add up the credits in each major&rsquo;s suggested academic plan from the
+        <a href="https://bulletins.psu.edu/undergraduate/">Penn State Undergraduate Bulletin</a>.
+        GradGPS is an independent student project and isn&rsquo;t affiliated with Penn State.
+        Requirements change, so confirm your plan with your adviser.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <img class="pin" src="/logo.png" width="68" height="68" alt="" aria-hidden="true" />
+      <h2>How many do you have left?</h2>
+      <p>GradGPS reads your Penn State unofficial transcript, runs a degree audit against your major, and lays out the courses you still need, semester by semester, including gen eds and Entrance to Major.</p>
+      <a class="btn btn-navy" href="/download">Get the app</a>
+      <p class="hero-note">Free &middot; iPhone &middot; not affiliated with Penn State</p>
+    </div>
+  </section>"""
+    return page(head, "page-majors page-credits", main)
 
 
 def update_sitemap(urls: list[str], marker: str = "majors") -> None:
@@ -674,7 +874,7 @@ def main() -> int:
             bases[tpl["program_name"]] = tpl
 
     slug_of = unique_slugs(sorted(bases))
-    programs, pages = [], {}
+    programs, pages, plan_pages = [], {}, []
     for program, base in bases.items():
         slug = slug_of[program]
         opts = sorted(options.get(program, []), key=lambda t: t["subplan"].lower())
@@ -683,7 +883,10 @@ def main() -> int:
             oslug = f"{slug}-{slugify(t['subplan'])}"
             opt_links.append((t["subplan"], oslug))
             pages[oslug] = major_page(t, oslug, parent=(slug, t["subplan"]))
+            plan_pages.append((t, oslug))
         pages[slug] = options_page(base, slug, opt_links) if opts else major_page(base, slug)
+        if not opts:
+            plan_pages.append((base, slug))
         programs.append({"program": program, "slug": slug, "tpl": base, "options": opt_links})
 
     if len(pages) != len(bases) + sum(len(v) for v in options.values()):
@@ -695,6 +898,7 @@ def main() -> int:
     for slug, text in pages.items():
         write(OUT / f"{slug}.html", text)
     write(OUT / "index.html", index_page(programs, len(pages)))
+    write(SITE / "credits-to-graduate.html", credits_page(plan_pages))
     # Drop pages for programs no longer published.
     for old in OUT.glob("*.html"):
         if old.stem != "index" and old.stem not in pages:
@@ -702,6 +906,7 @@ def main() -> int:
             print(f"removed {old.relative_to(ROOT)}")
 
     update_sitemap(["https://gradgps.com/majors/"] + [f"https://gradgps.com/majors/{s}" for s in sorted(pages)])
+    update_sitemap([CREDITS_URL], marker="credits")
     print(f"wrote {len(pages)} major page(s) ({len(bases)} programs) + index to {OUT.relative_to(ROOT)}")
     return 0
 

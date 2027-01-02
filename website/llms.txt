@@ -16,6 +16,7 @@ The site publishes the data the app plans from: a page for every University Park
 ## Majors
 
 - [Penn State suggested academic plans, every University Park major](https://gradgps.com/majors/): index of semester-by-semester plans and Entrance to Major requirements for 180 majors, with course titles and credits. Each major has its own page at https://gradgps.com/majors/<major>.
+- [How many credits to graduate from Penn State, by major](https://gradgps.com/credits-to-graduate): total credits and semesters in every University Park suggested academic plan, which majors need the most, and which plans run longer than four years.
 
 ## Courses
 
